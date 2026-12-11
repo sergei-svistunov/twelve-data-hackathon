@@ -12,7 +12,7 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 - **Benchmarks and pprof are mandatory.** Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`. The service exposes `net/http/pprof`. Claim a speedup only from a `benchstat` comparison, never a single run.
 - **Any dependency is allowed.** Pick third-party libraries (fast JSON, websocket, HTTP) whenever they beat the standard library.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
-- **Commit directly to `main`.** No branches or PRs.
+- **Commit directly to `main`.** No branches or PRs. Local git only — never push.
 - **No unnecessary comments in code.** Only comment non-obvious "why".
 
 ## Runtime tuning
