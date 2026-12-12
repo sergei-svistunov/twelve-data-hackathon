@@ -8,3 +8,4 @@ new.txt
 *.db
 *.db-wal
 *.db-shm
+/events

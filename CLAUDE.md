@@ -29,13 +29,20 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 ## Layout
 
-Being rebuilt for the real task; the pre-task prototype (`internal/engine`, `internal/alerts`, `internal/api`, `cmd/service`) is replaced by `app/...` and `cmd/...`. Reused as-is: `internal/feed` (zero-alloc WS frame reader + price parser, `Sim` flood generator), `internal/num` (fast number parsing), `internal/symbols` (symbol registry; `testdata/td_symbols.txt.gz` is the real 196k symbol list), `internal/stats` (latency histogram).
+- `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`, `EVAL_TOKEN`).
+- `app/rule` — rule model (operands, condition tree, validation errors with JSON paths), edge-triggered evaluator (`Rule.Step` + `State`), repository, service, controller. Add an operand: new type + entry in `operandParsers`.
+- `app/engine` — stream engine: shards own their symbols' rule slots; alerts + dirty rule state commit in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`).
+- `app/alert` — alert model, repository, `GET /users/{id}/alerts`.
+- `app/eval` — `POST /eval/ticks` (Bearer token, all-or-nothing, per-symbol ordering persisted in `symbol_state`).
+- `app/feed` — Twelve Data WebSocket worker with ref-counted dynamic subscriptions; uses the zero-alloc `internal/feed.ParsePrice`.
+- `app/platform/{sqlite,server,config,runtime}` — DB (WAL, synchronous=FULL, one writer), gin router + middleware, `.env` loader, wiring of rules to engine/feed.
+- `internal/feed` (price parser), `internal/num` (fast number parsing) — kept from the prototype.
 
 ## Commands
 
 - Build: `go build ./...`
-- Run: `go run ./cmd/service`
-- Run with simulated flood: `go run ./cmd/service -sim 2000 -sim-rate 200000`, UI at http://localhost:8080
+- Run: `go build -o events . && ./events serve` (API on :8080)
+- Public evals: `python3 run_evals.py --url http://localhost:8080` from a checkout of twelvedata/hackathon-backend `evals/`
 - Test all: `go test ./...`
 - Single test: `go test ./internal/<pkg> -run '^TestName$' -v`
 - Benchmarks: `go test ./internal/<pkg> -run '^$' -bench . -benchmem`
@@ -52,7 +59,8 @@ Being rebuilt for the real task; the pre-task prototype (`internal/engine`, `int
 
 - `.idea/` and `events.iml` are GoLand/IntelliJ project files (committed); `.idea/workspace.xml` is per-user and should stay uncommitted.
 - `.remember/` is local session-memory data from a Claude Code plugin; it is self-gitignored and not part of the project.
-- Engine rule commands and ticks travel on separate channels; tests must call `e.Sync()` after `AddRule` before pushing ticks.
-- `symbols.NewSymbols()` for market symbols (merges bytes outside the trie alphabet), `symbols.New()` for exact names (users); `NewTrie` panics on an exact registry.
-- `pkill -f <pattern>` kills your own shell when the pattern appears in the command line; match the binary path exactly.
+- Engine rule commands and ticks share one channel per shard (ordered); call `e.Sync()` after `AddRule` in tests before relying on it.
+- Twelve Data tick `timestamp` is minute-aligned (second resolution), so `detected_at - triggered_at` is up to 60 s on the live feed; this is the feed, not the engine.
+- Demo key (`apikey=demo`) only serves AAPL, EUR/USD, BTC/USD over REST and has no WebSocket; the real key has plan 610 credits/min.
+- `pkill -f <pattern>` kills your own shell when the pattern appears in the command line; use `pkill -x events`.
 - Playwright screenshots must be saved under `.playwright-mcp/` (globally gitignored); other paths are rejected.
