@@ -156,6 +156,9 @@ func (s *Sim) stream(ctx context.Context, conn *websocket.Conn) {
 	sent := 0
 	storm, stormUp := time.Time{}, false
 	var buf []byte
+	// A write with a cancelable ctx registers a cancel hook per message.
+	defer context.AfterFunc(ctx, func() { _ = conn.CloseNow() })()
+	bg := context.Background()
 	for {
 		select {
 		case <-ctx.Done():
@@ -168,7 +171,7 @@ func (s *Sim) stream(ctx context.Context, conn *websocket.Conn) {
 					p = 101
 				}
 				buf = AppendSimPrice(buf[:0], s.Storm, p, time.Now().UnixMilli())
-				if conn.Write(ctx, websocket.MessageText, buf) != nil {
+				if conn.Write(bg, websocket.MessageText, buf) != nil {
 					return
 				}
 			}
@@ -187,7 +190,7 @@ func (s *Sim) stream(ctx context.Context, conn *websocket.Conn) {
 				}
 				walk.dev[k] = 0.98*walk.dev[k] + walk.rng.NormFloat64()*walk.vol
 				buf = AppendSimPrice(buf[:0], sym, SimBase(sym)*(1+walk.dev[k]), time.Now().UnixMilli())
-				if conn.Write(ctx, websocket.MessageText, buf) != nil {
+				if conn.Write(bg, websocket.MessageText, buf) != nil {
 					return
 				}
 			}

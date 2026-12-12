@@ -195,8 +195,11 @@ func (w *Worker) session(ctx context.Context) error {
 		names = map[string]string{}
 		tick  = make([]engine.Tick, 1)
 	)
+	// Reader(ctx) with a cancelable ctx registers a cancel hook per message;
+	// one hook for the whole connection does the same job.
+	defer context.AfterFunc(ctx, func() { _ = conn.CloseNow() })()
 	for {
-		_, rd, err := conn.Reader(ctx)
+		_, rd, err := conn.Reader(context.Background())
 		if err != nil {
 			return err
 		}
