@@ -49,6 +49,18 @@ func Replay(r *rule.Rule, days []Day, fields map[string]float64, seed int) []*Da
 	return fired
 }
 
+// fieldValue resolves an operand path "<endpoint>.<path in its response>". The
+// README writes statistics fields without the response's own top-level key
+// (statistics.valuations_metrics.trailing_pe, while the response nests them under
+// "statistics"), so a path that misses is also tried with the endpoint as its first key.
+func fieldValue(doc any, full string) (float64, bool) {
+	_, path, _ := strings.Cut(full, ".")
+	if v, ok := resolveField(doc, path); ok {
+		return v, true
+	}
+	return resolveField(doc, full)
+}
+
 // resolveField walks a decoded JSON document along a dotted path; numeric segments index arrays.
 func resolveField(doc any, path string) (float64, bool) {
 	for path != "" {

@@ -357,3 +357,30 @@ func TestResolveField(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldValueAcceptsBothStatisticsSpellings(t *testing.T) {
+	var stats, earnings any
+	if err := json.Unmarshal([]byte(`{"meta":{"symbol":"AAPL"},"statistics":{"valuations_metrics":{"trailing_pe":31.5}}}`), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"earnings":[{"surprise_prc":13.45}]}`), &earnings); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		doc  any
+		path string
+		want float64
+		ok   bool
+	}{
+		{stats, "statistics.valuations_metrics.trailing_pe", 31.5, true},
+		{stats, "statistics.statistics.valuations_metrics.trailing_pe", 31.5, true},
+		{stats, "statistics.valuations_metrics.forward_pe", 0, false},
+		{earnings, "earnings.earnings.0.surprise_prc", 13.45, true},
+		{earnings, "earnings.0.surprise_prc", 13.45, true},
+		{earnings, "earnings.earnings.1.surprise_prc", 0, false},
+	} {
+		if got, ok := fieldValue(tc.doc, tc.path); got != tc.want || ok != tc.ok {
+			t.Errorf("%s = %v, %v; want %v, %v", tc.path, got, ok, tc.want, tc.ok)
+		}
+	}
+}

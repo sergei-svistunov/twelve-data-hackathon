@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -197,8 +196,7 @@ func Fields(ctx context.Context, data Data, fields []rule.Field, sym string) (ma
 			}
 			return nil, wrapData(sym, err)
 		}
-		_, path, _ := strings.Cut(f.Path, ".")
-		if v, ok := resolveField(doc, path); ok {
+		if v, ok := fieldValue(doc, f.Path); ok {
 			out[f.Path] = v
 		}
 	}
