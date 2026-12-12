@@ -9,7 +9,8 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 ## Rules
 
 - **Performance is the top priority.** Minimize heap allocations (reuse buffers, `sync.Pool`, preallocate slices/maps, avoid `fmt`/reflection/interface boxing on hot paths), use atomics (`sync/atomic`) instead of mutexes, and minimize syscalls (batch I/O, buffered writers).
-- **Avoid unnecessary memory copying.** Sub-slice input buffers instead of copying them, pass large structs by pointer, and avoid `string`↔`[]byte` conversions and `append` growth on hot paths.
+- **Avoid unnecessary memory copying.** Sub-slice input buffers instead of copying them, pass large structs by pointer, and avoid `string`↔`[]byte` conversions and `append` growth on hot paths. Use `unsafe` (e.g. `unsafe.String`/`unsafe.Slice`) where it avoids a copy, with a comment on why the aliasing is safe.
+- **Minimize heap objects to offload the GC.** Prefer flat arrays/slices of values and index-based links over pointer-linked objects and per-item allocations; pointer-free memory is never scanned.
 - **Benchmarks and pprof are mandatory.** Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`. The service exposes `net/http/pprof`. Claim a speedup only from a `benchstat` comparison, never a single run.
 - **Benchmark only on a free machine.** Several agents may work in this checkout at once. Before running benchmarks, check whether any other agent is running tests or benchmarks (list peer sessions and message them; `pgrep -fa 'go test|\.test'`). Wait until the machine is free, and tell the other agents when you start and finish, so their runs don't add noise to yours.
 - **Shared working tree.** Other agents may have uncommitted changes here: stage and commit by explicit path (never `git add -A` / `commit -a`), and never `git stash` or `git checkout` files you didn't change.
