@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"events/app/market"
 )
 
 type Indicator struct {
@@ -61,7 +63,7 @@ func intervalList() string {
 }
 
 // StreamIndicators are the ones the engine computes itself from ticks.
-var StreamIndicators = map[string]bool{"sma": true, "ema": true, "rsi": true, "macd": true, "bbands": true, "roc": true}
+var StreamIndicators = toSet(market.Supported()...)
 
 var defaultParams = map[string]map[string]float64{
 	"sma":    {"time_period": 9},
@@ -150,6 +152,11 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 	}
 	if p, ok := ind.Params["time_period"]; ok && (p < 1 || p != math.Trunc(p) || p > 5000) {
 		return nil, fmt.Errorf("%s.time_period: must be an integer between 1 and 5000", path)
+	}
+	if StreamIndicators[ind.Name] && !ind.Daily() {
+		if _, err := market.New(ind.Name, market.Params(ind.Params)); err != nil {
+			return nil, fmt.Errorf("%s.%v", path, err)
+		}
 	}
 	if outs := indicatorOutputs[ind.Name]; len(outs) > 0 {
 		if ind.Output == "" {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"events/app/alert"
+	"events/app/market"
 	"events/app/platform/sqlite"
 	"events/app/rule"
 )
@@ -30,10 +31,20 @@ type Engine struct {
 	wg     sync.WaitGroup
 	// OnAlerts is called after alerts are durable, from shard goroutines.
 	OnAlerts func([]alert.Alert)
+	// Candles, when set before rules are added, warms indicators of real
+	// symbols up with recent closed candles.
+	Candles market.CandleSource
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	closed bool
+	work   sync.WaitGroup
 }
 
 func New(db *sqlite.DB, log *slog.Logger, shards int) *Engine {
 	e := &Engine{db: db, log: log}
+	e.ctx, e.cancel = context.WithCancel(context.Background())
 	for i := 0; i < shards; i++ {
 		e.shards = append(e.shards, newShard(e))
 	}
@@ -50,7 +61,23 @@ func (e *Engine) Start() {
 	}
 }
 
+// beginWork registers a background goroutine unless the engine is stopping.
+func (e *Engine) beginWork() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return false
+	}
+	e.work.Add(1)
+	return true
+}
+
 func (e *Engine) Stop() {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
+	e.cancel()
+	e.work.Wait()
 	for _, s := range e.shards {
 		close(s.in)
 	}
@@ -204,17 +231,37 @@ type symState struct {
 	price    float64
 	hasPrice bool
 	slots    []*slot
+	ivs      []*ivState
+	byKey    map[string]*calcEntry
 }
 
-func (s *symState) Price() (float64, bool)                    { return s.price, s.hasPrice }
-func (s *symState) Indicator(*rule.Indicator) (float64, bool) { return 0, false }
-func (s *symState) Field(string) (float64, bool)              { return 0, false }
+func (s *symState) Price() (float64, bool) { return s.price, s.hasPrice }
+
+// Indicator is the value on the latest closed candle; it changes only when a candle closes.
+func (s *symState) Indicator(ind *rule.Indicator) (float64, bool) {
+	if e := s.byKey[ind.Key]; e != nil {
+		return e.val, e.ok
+	}
+	return 0, false
+}
+
+func (s *symState) Field(string) (float64, bool) { return 0, false }
+
+func (s *symState) iv(interval string) *ivState {
+	for _, iv := range s.ivs {
+		if iv.interval == interval {
+			return iv
+		}
+	}
+	return nil
+}
 
 type shard struct {
-	e     *Engine
-	in    chan msg
-	syms  map[string]*symState
-	dirty []*slot
+	e        *Engine
+	in       chan msg
+	syms     map[string]*symState
+	dirty    []*slot
+	dirtyIvs []*ivState
 }
 
 func newShard(e *Engine) *shard {
@@ -236,7 +283,7 @@ func (s *shard) run() {
 			}
 			s.handle(ctx, m)
 		case <-tick.C:
-			if len(s.dirty) > 0 {
+			if len(s.dirty) > 0 || len(s.dirtyIvs) > 0 {
 				if err := s.flush(ctx, nil); err != nil {
 					s.e.log.Error("flush rule state", "err", err)
 				}
@@ -259,16 +306,24 @@ func (s *shard) handle(ctx context.Context, m msg) {
 			s.syms[v.symbol] = sym
 		}
 		sym.slots = append(sym.slots, &slot{user: v.user, rule: v.rule, symbol: v.symbol, st: v.state})
+		for _, ind := range v.rule.Indicators {
+			s.attach(sym, ind)
+		}
 	case removeSlot:
 		if sym := s.syms[v.symbol]; sym != nil {
 			for i, sl := range sym.slots {
 				if sl.rule.ID == v.ruleID {
 					sl.gone = true
 					sym.slots = append(sym.slots[:i], sym.slots[i+1:]...)
+					for _, ind := range sl.rule.Indicators {
+						s.detach(sym, ind)
+					}
 					break
 				}
 			}
 		}
+	case warmup:
+		s.onWarmup(v)
 	case barrier:
 		v.done <- struct{}{}
 	}
@@ -283,6 +338,7 @@ func (s *shard) ticks(ctx context.Context, ticks []Tick, sync bool) error {
 			sym = &symState{symbol: t.Symbol}
 			s.syms[t.Symbol] = sym
 		}
+		s.advance(sym, t)
 		sym.price, sym.hasPrice = t.Price, true
 		for _, sl := range sym.slots {
 			if sl.rule.Step(sym, &sl.st) {
@@ -306,6 +362,22 @@ func (s *shard) ticks(ctx context.Context, ticks []Tick, sync bool) error {
 	return nil
 }
 
+// advance feeds the tick to the candle builders. A tick that opens a new
+// interval closes the previous candle and moves the indicators before any rule
+// sees the tick, so rules always read values of closed candles only.
+func (s *shard) advance(sym *symState, t *Tick) {
+	ts := t.TS.Unix()
+	for _, iv := range sym.ivs {
+		if closed, ok := iv.builder.Update(ts, t.Price); ok {
+			iv.onClose(closed)
+		}
+		if iv.persist && !iv.dirty {
+			iv.dirty = true
+			s.dirtyIvs = append(s.dirtyIvs, iv)
+		}
+	}
+}
+
 func (s *shard) markDirty(sl *slot) {
 	if !sl.dirty {
 		sl.dirty = true
@@ -323,7 +395,7 @@ func (s *shard) alertFor(sl *slot, sym *symState, t *Tick) alert.Alert {
 
 // flush commits alerts together with every dirty rule state in one transaction.
 func (s *shard) flush(ctx context.Context, alerts []alert.Alert) error {
-	if len(alerts) == 0 && len(s.dirty) == 0 {
+	if len(alerts) == 0 && len(s.dirty) == 0 && len(s.dirtyIvs) == 0 {
 		return nil
 	}
 	err := s.e.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -340,6 +412,11 @@ func (s *shard) flush(ctx context.Context, alerts []alert.Alert) error {
 				return err
 			}
 		}
+		for _, iv := range s.dirtyIvs {
+			if err := iv.write(ctx, tx); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -349,5 +426,9 @@ func (s *shard) flush(ctx context.Context, alerts []alert.Alert) error {
 		sl.dirty = false
 	}
 	s.dirty = s.dirty[:0]
+	for _, iv := range s.dirtyIvs {
+		iv.written()
+	}
+	s.dirtyIvs = s.dirtyIvs[:0]
 	return nil
 }
