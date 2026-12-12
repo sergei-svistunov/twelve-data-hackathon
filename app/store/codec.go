@@ -129,33 +129,74 @@ var errCorrupt = errors.New("store: corrupt journal record")
 // decodeRecord parses a record. Every length is checked against the bytes
 // left, so a corrupt record is an error, never a panic or a huge allocation.
 func decodeRecord(p []byte) (*record, error) {
-	d := dec{b: p}
+	var sc decoder
+	return sc.decode(p, true)
+}
+
+// decodeState parses what apply needs: of the alerts only the user and the
+// detection time (the rest is read back from the journal), and strings are
+// made only for the table entries used.
+func decodeState(p []byte) (*record, error) {
+	var sc decoder
+	return sc.decode(p, false)
+}
+
+// decoder reuses its slices from one record to the next, for replay: the
+// record it returns is valid until the next call. Strings, Prev and Seen are
+// always fresh, so state taken from a record may be kept.
+type decoder struct {
+	d dec
+	r record
+}
+
+func resize[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
+func (sc *decoder) decode(p []byte, full bool) (*record, error) {
+	d := &sc.d
+	*d = dec{b: p, tab: d.tab[:0], strs: d.strs[:0]}
 	if d.byte() != codecVersion {
 		return nil, errors.New("store: unknown journal record version")
 	}
-	d.strs = make([]string, d.count(1))
-	for i := range d.strs {
-		d.strs[i] = string(d.raw())
+	d.tab = resize(d.tab, d.count(1))
+	d.strs = resize(d.strs, len(d.tab))
+	clear(d.strs)
+	for i := range d.tab {
+		d.tab[i] = d.raw()
 	}
-	r := &record{}
-	r.Alerts = make([]alertRec, d.count(8))
+	r := &sc.r
+	r.Alerts = resize(r.Alerts, d.count(8))
 	for i := range r.Alerts {
 		a := &r.Alerts[i]
-		a.ID, a.User, a.Rule, a.Symbol = d.str(), d.str(), d.str(), d.str()
-		a.Trig, a.Det = d.int(), d.int()
-		a.Vals = d.bytes()
+		if full {
+			a.ID, a.User, a.Rule, a.Symbol = d.str(), d.str(), d.str(), d.str()
+			a.Trig, a.Det = d.int(), d.int()
+			a.Vals = d.bytes()
+			continue
+		}
+		d.ref()
+		a.User = d.str()
+		d.ref()
+		d.ref()
+		d.int()
+		a.Det = d.int()
+		d.raw()
 	}
-	r.RuleStates = make([]RuleState, d.count(4))
+	r.RuleStates = resize(r.RuleStates, d.count(4))
 	for i := range r.RuleStates {
 		s := &r.RuleStates[i]
 		s.RuleID, s.Symbol = d.str(), d.str()
 		s.State = rule.State{Fired: d.bool(), Prev: d.bytes()}
 	}
-	r.Symbols = make([]SymbolTS, d.count(2))
+	r.Symbols = resize(r.Symbols, d.count(2))
 	for i := range r.Symbols {
 		r.Symbols[i] = SymbolTS{Symbol: d.str(), LastTS: d.int()}
 	}
-	r.Candles = make([]CandleRow, d.count(4))
+	r.Candles = resize(r.Candles, d.count(4))
 	var prev market.Candle
 	for i := range r.Candles {
 		c := &r.Candles[i]
@@ -174,15 +215,15 @@ func decodeRecord(p []byte) (*record, error) {
 		c.C = market.Candle{TS: ts, Open: v[0], High: v[1], Low: v[2], Close: v[3]}
 		prev = c.C
 	}
-	r.Prunes = make([]Prune, d.count(3))
+	r.Prunes = resize(r.Prunes, d.count(3))
 	for i := range r.Prunes {
 		r.Prunes[i] = Prune{Symbol: d.str(), Interval: d.str(), Before: d.int()}
 	}
-	r.Daily = make([]DailyState, d.count(3))
+	r.Daily = resize(r.Daily, d.count(3))
 	for i := range r.Daily {
 		r.Daily[i] = DailyState{RuleID: d.str(), Symbol: d.str(), LastDate: d.str()}
 	}
-	r.News = make([]NewsState, d.count(3))
+	r.News = resize(r.News, d.count(3))
 	for i := range r.News {
 		n := &r.News[i]
 		n.RuleID, n.Symbol = d.str(), d.str()
@@ -191,7 +232,7 @@ func decodeRecord(p []byte) (*record, error) {
 			n.Seen[k] = d.str()
 		}
 	}
-	r.DeleteRules = make([]string, d.count(1))
+	r.DeleteRules = resize(r.DeleteRules, d.count(1))
 	for i := range r.DeleteRules {
 		r.DeleteRules[i] = d.str()
 	}
@@ -240,7 +281,8 @@ func (e *enc) bool(v bool) {
 // and bad is set.
 type dec struct {
 	b    []byte
-	strs []string
+	tab  [][]byte
+	strs []string // made from tab on first use
 	bad  bool
 }
 
@@ -307,11 +349,22 @@ func (d *dec) raw() []byte {
 	return v
 }
 
-func (d *dec) str() string {
+func (d *dec) ref() int {
 	i := d.uint()
-	if i >= uint64(len(d.strs)) {
+	if i >= uint64(len(d.tab)) {
 		d.fail()
+		return -1
+	}
+	return int(i)
+}
+
+func (d *dec) str() string {
+	i := d.ref()
+	if i < 0 {
 		return ""
+	}
+	if d.strs[i] == "" && len(d.tab[i]) > 0 {
+		d.strs[i] = string(d.tab[i])
 	}
 	return d.strs[i]
 }

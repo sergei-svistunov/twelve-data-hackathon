@@ -67,6 +67,7 @@ func FuzzCodec(f *testing.F) {
 	f.Add(empty)
 	f.Add([]byte{codecVersion, 200, 200, 200, 200, 1})
 	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = decodeState(data)
 		r, err := decodeRecord(data)
 		if err != nil {
 			return

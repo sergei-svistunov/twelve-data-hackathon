@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"sync"
@@ -83,8 +84,9 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 			daily: map[pair]string{}, news: map[pair][]string{}, alerts: map[string][]alertRef{},
 		},
 	}
+	var replay decoder
 	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize}, func(lsn uint64, p []byte) error {
-		r, err := decodeRecord(p)
+		r, err := replay.decode(p, false)
 		if err != nil {
 			return fmt.Errorf("journal record at %d: %w", lsn, err)
 		}
@@ -96,6 +98,9 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 	}
 	s.j = j
 	s.stat()
+	// Replay leaves hundreds of MB of garbage per GB of journal; hand it back
+	// now instead of carrying it as RSS.
+	debug.FreeOSMemory()
 	go s.writer()
 	return s, nil
 }
@@ -170,7 +175,7 @@ func (s *Journal) writer() {
 		if err == nil {
 			recs := make([]*record, len(group))
 			for i, r := range group {
-				if recs[i], err = decodeRecord(r.payload); err != nil {
+				if recs[i], err = decodeState(r.payload); err != nil {
 					s.fail(err) // written but not applicable: a bug, stop rather than diverge
 					break
 				}

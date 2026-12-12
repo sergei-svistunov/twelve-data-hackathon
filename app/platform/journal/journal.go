@@ -68,7 +68,7 @@ type Journal struct {
 }
 
 // Open locks dir against a second process, recovers the log and calls replay
-// for every record in LSN order. A torn or corrupt tail of the last segment
+// for every record in LSN order; the payload is only valid during the call. A torn or corrupt tail of the last segment
 // (a crash mid-append) is truncated and synced; a bad record in an earlier,
 // sealed segment is an error, because that data had been acknowledged.
 func Open(dir string, opts Options, replay func(lsn uint64, payload []byte) error) (*Journal, error) {
@@ -126,16 +126,18 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		return err
 	}
 	next := uint64(0)
+	var buf []byte // one buffer for all segments; replay must not keep payloads
 	for i, base := range bases {
 		if base != next {
 			return fmt.Errorf("journal: segment %s should start at %d: a segment is missing", segName(base), next)
 		}
 		last := i == len(bases)-1
 		path := filepath.Join(j.dir, segName(base))
-		data, err := os.ReadFile(path)
+		data, err := readInto(buf, path)
 		if err != nil {
 			return err
 		}
+		buf = data
 		good, bad := scan(data, j.opts.MaxRecord, func(off int, payload []byte) error {
 			if replay == nil {
 				return nil
@@ -178,6 +180,27 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		return j.create(0)
 	}
 	return nil
+}
+
+func readInto(buf []byte, path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	n := int(info.Size())
+	if cap(buf) < n {
+		buf = make([]byte, n)
+	}
+	buf = buf[:n]
+	if _, err := io.ReadFull(f, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }
 
 var errTorn = errors.New("journal: torn record")
