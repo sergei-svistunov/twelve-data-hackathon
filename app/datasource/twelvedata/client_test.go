@@ -3,8 +3,10 @@ package twelvedata
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,5 +232,73 @@ func TestCacheNeverExceedsCap(t *testing.T) {
 	}
 	if v, _ := c.do(context.Background(), "k"+strconv.Itoa(maxCacheEntries+499), time.Hour, func() (any, error) { return -1, nil }); v != maxCacheEntries+499 {
 		t.Fatalf("newest entry was not kept: %v", v)
+	}
+}
+
+func TestConcurrentRequestsShareOneBatch(t *testing.T) {
+	var calls atomic.Int32
+	var asked url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		asked = r.URL.Query()
+		_, _ = io.WriteString(w, `{
+"AAPL":{"values":[{"datetime":"2026-12-11","close":"3"},{"datetime":"2026-12-10","close":"2"},{"datetime":"2026-12-09","close":"1"}],"status":"ok"},
+"MSFT":{"values":[{"datetime":"2026-12-11","close":"30"},{"datetime":"2026-12-10","close":"20"}],"status":"ok"},
+"NOPE":{"code":404,"message":"**symbol** not found: NOPE","status":"error"}}`)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", Limiter: NewTokenBucket(6000, 100)})
+
+	type res struct {
+		n   int
+		err error
+	}
+	got := map[string]res{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for sym, size := range map[string]int{"AAPL": 3, "MSFT": 1, "NOPE": 2} {
+		wg.Go(func() {
+			cs, err := c.TimeSeries(context.Background(), sym, "1day", size)
+			mu.Lock()
+			got[sym] = res{len(cs), err}
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("%d calls, want one batch", calls.Load())
+	}
+	if syms := strings.Split(asked.Get("symbol"), ","); len(syms) != 3 || asked.Get("outputsize") != "3" {
+		t.Fatalf("asked %v, want 3 symbols with the largest outputsize", asked)
+	}
+	if got["AAPL"].n != 3 || got["MSFT"].n != 1 || got["AAPL"].err != nil || got["MSFT"].err != nil {
+		t.Fatalf("results %+v: each caller gets its own symbol, trimmed to its outputsize", got)
+	}
+	var apiErr *APIError
+	if !errors.As(got["NOPE"].err, &apiErr) || !apiErr.NotFound() {
+		t.Fatalf("NOPE: %v, want its own not-found error", got["NOPE"].err)
+	}
+}
+
+func TestCanceledCallerLeavesBatchToOthers(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		_, _ = io.WriteString(w, `{"AAPL":{"values":[{"datetime":"2026-12-11","close":"3"}],"status":"ok"},"MSFT":{"values":[{"datetime":"2026-12-11","close":"4"}],"status":"ok"}}`)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", Limiter: NewTokenBucket(6000, 100)})
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 2)
+	go func() { _, err := c.TimeSeries(ctx, "AAPL", "1day", 1); errc <- err }()
+	go func() { _, err := c.TimeSeries(context.Background(), "MSFT", "1day", 1); errc <- err }()
+	time.Sleep(2 * batchWindow)
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller: %v", err)
+	}
+	close(release)
+	if err := <-errc; err != nil {
+		t.Fatalf("the other caller must still get its answer: %v", err)
 	}
 }

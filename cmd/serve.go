@@ -61,12 +61,11 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	}
 	defer func() { _ = db.Close() }()
 
-	budget := twelvedata.NewBudget(590, 140)
+	budget := twelvedata.NewBudget(590, 40)
+	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
 	eng := engine.New(db, log, runtime.NumCPU())
-	if key := os.Getenv("TD_API_KEY"); key != "" {
-		src := market.NewTDSource(key)
-		src.Limiter = budget.Background()
-		eng.Candles = src
+	if os.Getenv("TD_API_KEY") != "" {
+		eng.Candles = market.NewTDSource(td)
 	}
 	eng.Start()
 	// Cancel first: the feed worker and requests stop sending before the engine closes.
@@ -102,7 +101,6 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 		return fmt.Errorf("load eval state: %w", err)
 	}
 
-	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
 	dailySvc := daily.NewService(td, nil)
 	dailyWorker := daily.NewWorker(dailySvc, daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})
 	if err := dailyWorker.Load(ctx, stored); err != nil {

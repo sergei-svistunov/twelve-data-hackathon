@@ -161,21 +161,64 @@ func TestClientRetriesOnceAfter429WithBudget(t *testing.T) {
 	}
 }
 
-func TestBackgroundViewUsesBackgroundShare(t *testing.T) {
+func TestBackgroundShareAndInteractivePrecedence(t *testing.T) {
 	b := NewBudget(3, 2)
-	bg := b.Background()
-	if err := bg.Wait(context.Background()); err != nil {
+	bg := WithPriority(context.Background(), Background)
+	if err := b.Wait(bg); err != nil {
 		t.Fatal(err)
 	}
 	if s := b.Stats(); s.Background != 1 || s.Interactive != 0 {
 		t.Fatalf("stats %+v", s)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(bg, 20*time.Millisecond)
 	defer cancel()
-	if err := bg.Wait(ctx); err == nil {
+	if err := b.Wait(ctx); err == nil {
 		t.Fatal("background share is 1 of 3 with 2 reserved; the second background request must wait")
 	}
 	if err := b.Wait(context.Background()); err != nil {
 		t.Fatal("interactive work still has its reserve:", err)
+	}
+
+	b = NewBudget(10, 0)
+	b.mu.Lock()
+	b.waitingInter = 1 // an interactive request is queued
+	b.mu.Unlock()
+	ctx, cancel = context.WithTimeout(bg, 20*time.Millisecond)
+	defer cancel()
+	if err := b.Wait(ctx); err == nil {
+		t.Fatal("background must not take a credit while interactive work waits")
+	}
+}
+
+func TestObserveChargesCostAndFollowsAPICount(t *testing.T) {
+	b, clk := newTestBudget(100, 10, t0)
+	ctx := context.Background()
+
+	if err := b.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.Observe(clk.now(), 5, -1)
+	if s := b.Stats(); s.LastMinute != 5 || s.APILeft != -1 {
+		t.Fatalf("a 5-credit request: %+v, want 5 credits counted", s)
+	}
+
+	// Another user of the key left 11 credits this minute: background keeps
+	// the reserve of 10, so it gets one more; interactive work gets the rest.
+	b.Observe(clk.now(), 1, 11)
+	bg := WithPriority(ctx, Background)
+	if err := b.Wait(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Wait(bg); err != nil {
+		t.Fatal(err)
+	}
+	if w := clk.waited(); w != 41*time.Second {
+		t.Fatalf("second background request waited %v, want 41s (next minute + 1 s)", w)
+	}
+
+	// A count from the first second of a minute may belong to the previous one.
+	b.Observe(time.Date(2026, 12, 12, 10, 1, 0, 500e6, time.UTC), 1, 0)
+	if s := b.Stats(); s.APILeft == 0 {
+		t.Fatalf("a count read at a minute boundary must be ignored: %+v", s)
 	}
 }

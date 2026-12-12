@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"events/app/datasource/twelvedata"
+	"events/app/datasource/twelvedata/tdtest"
 	"events/app/rule"
 )
 
@@ -49,7 +50,7 @@ func loadFixtures(t *testing.T) fixtures {
 // dated today for every symbol whose series reaches yesterday.
 func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(tdtest.Batch(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		q := r.URL.Query()
 		sym := q.Get("symbol")
@@ -104,7 +105,7 @@ func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httpte
 			vals = append(vals, row)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"meta": map[string]any{}, "values": vals, "status": "ok"})
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	return srv
 }

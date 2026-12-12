@@ -14,7 +14,9 @@ import (
 )
 
 type Config struct {
-	// Parallel is how many symbols are refreshed at once; the credit budget paces them anyway.
+	// Parallel is how many symbols are refreshed at once. Refreshes running
+	// together share /time_series and indicator requests (up to 120 symbols
+	// per credit), so it matches the batch size.
 	Parallel int
 	// CloseDelay is how long after 00:00 UTC the previous day's candle is polled for.
 	CloseDelay time.Duration
@@ -78,7 +80,7 @@ type summary struct {
 
 func NewWorker(svc *Service, repo *Repository, log *slog.Logger, cfg Config) *Worker {
 	if cfg.Parallel <= 0 {
-		cfg.Parallel = 8
+		cfg.Parallel = twelvedata.MaxBatch
 	}
 	if cfg.CloseDelay == 0 {
 		cfg.CloseDelay = 2 * time.Minute

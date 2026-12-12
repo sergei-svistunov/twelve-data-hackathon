@@ -36,44 +36,62 @@ type IndicatorSpec struct {
 func (c *Client) TimeSeries(ctx context.Context, symbol, interval string, outputsize int) ([]Candle, error) {
 	key := "ts|" + symbol + "|" + interval + "|" + strconv.Itoa(outputsize) + "|" + c.day()
 	v, err := c.cache.do(ctx, key, c.ttl, func() (any, error) {
-		q := url.Values{"symbol": {symbol}, "interval": {interval}, "outputsize": {strconv.Itoa(outputsize)}}
-		body, err := c.get(ctx, "time_series", q)
-		if err != nil {
-			return nil, err
-		}
-		var doc struct {
-			Values []struct {
-				Datetime string          `json:"datetime"`
-				Open     json.RawMessage `json:"open"`
-				High     json.RawMessage `json:"high"`
-				Low      json.RawMessage `json:"low"`
-				Close    json.RawMessage `json:"close"`
-				Volume   json.RawMessage `json:"volume"`
-			} `json:"values"`
-		}
-		if err := json.Unmarshal(body, &doc); err != nil {
-			return nil, fmt.Errorf("twelvedata: time_series %s: %w", symbol, err)
-		}
-		out := make([]Candle, 0, len(doc.Values))
-		for _, r := range doc.Values {
-			cl, ok := parseNum(r.Close)
-			if !ok {
-				continue
-			}
-			cd := Candle{Date: r.Datetime, Close: cl}
-			cd.Open, _ = parseNum(r.Open)
-			cd.High, _ = parseNum(r.High)
-			cd.Low, _ = parseNum(r.Low)
-			cd.Volume, _ = parseNum(r.Volume)
-			out = append(out, cd)
-		}
-		sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
-		return out, nil
+		return c.series(ctx, symbol, url.Values{"interval": {interval}}, outputsize)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return v.([]Candle), nil
+}
+
+// RecentUTC returns the latest outputsize candles of an intraday interval
+// with UTC datetimes, oldest first. It is not cached: a warm-up needs the
+// candles that have just closed.
+func (c *Client) RecentUTC(ctx context.Context, symbol, interval string, outputsize int) ([]Candle, error) {
+	return c.series(ctx, symbol, url.Values{"interval": {interval}, "timezone": {"UTC"}}, outputsize)
+}
+
+func (c *Client) series(ctx context.Context, symbol string, q url.Values, outputsize int) ([]Candle, error) {
+	body, err := c.fetch(ctx, "time_series", q, symbol, outputsize)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Values []struct {
+			Datetime string          `json:"datetime"`
+			Open     json.RawMessage `json:"open"`
+			High     json.RawMessage `json:"high"`
+			Low      json.RawMessage `json:"low"`
+			Close    json.RawMessage `json:"close"`
+			Volume   json.RawMessage `json:"volume"`
+		} `json:"values"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("twelvedata: time_series %s: %w", symbol, err)
+	}
+	out := make([]Candle, 0, len(doc.Values))
+	for _, r := range doc.Values {
+		cl, ok := parseNum(r.Close)
+		if !ok {
+			continue
+		}
+		cd := Candle{Date: r.Datetime, Close: cl}
+		cd.Open, _ = parseNum(r.Open)
+		cd.High, _ = parseNum(r.High)
+		cd.Low, _ = parseNum(r.Low)
+		cd.Volume, _ = parseNum(r.Volume)
+		out = append(out, cd)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	// A batch asks for the largest outputsize of its callers.
+	return latest(out, outputsize), nil
+}
+
+func latest[T any](s []T, n int) []T {
+	if n > 0 && len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
 }
 
 // Indicator returns the latest outputsize values of the selected output, oldest first. The result is shared with the cache: do not modify it.
@@ -86,12 +104,12 @@ func (c *Client) Indicator(ctx context.Context, symbol string, spec IndicatorSpe
 		q.Set(k, v)
 	}
 	// Set last: rule parameters must not override the request itself.
-	q.Set("symbol", symbol)
+	q.Del("symbol")
+	q.Del("outputsize")
 	q.Set("interval", spec.Interval)
-	q.Set("outputsize", strconv.Itoa(outputsize))
-	key := "ind|" + spec.Name + "|" + symbol + "|" + spec.Output + "|" + q.Encode() + "|" + c.day()
+	key := "ind|" + spec.Name + "|" + symbol + "|" + spec.Output + "|" + strconv.Itoa(outputsize) + "|" + q.Encode() + "|" + c.day()
 	v, err := c.cache.do(ctx, key, c.ttl, func() (any, error) {
-		body, err := c.get(ctx, spec.Name, q)
+		body, err := c.fetch(ctx, spec.Name, q, symbol, outputsize)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +136,7 @@ func (c *Client) Indicator(ctx context.Context, symbol string, spec IndicatorSpe
 			}
 		}
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
-		return out, nil
+		return latest(out, outputsize), nil
 	})
 	if err != nil {
 		return nil, err

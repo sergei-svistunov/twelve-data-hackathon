@@ -34,14 +34,24 @@ type Exhauster interface {
 	Exhausted()
 }
 
+// Observer is a Limiter that learns from each answer's credit headers what a
+// request cost and how many credits the key has left this minute.
+type Observer interface {
+	Limiter
+	// Observe reports a request sent at sent; left < 0 when unknown.
+	Observe(sent time.Time, cost, left int)
+}
+
 const budgetWindow = time.Minute
 
-// Budget is the one credit budget of the process. It grants at most limit requests in any
+// Budget is the one credit budget of the process. It grants at most limit credits in any
 // 60 s window, which also bounds every wall-clock minute the API counts whatever the clock
-// offset; background requests get at most limit-reserve of them. After a 429 it holds every
-// caller until the next minute.
+// offset; background requests get at most limit-reserve of them and wait while an
+// interactive request is waiting. The API's own count (Api-Credits-Left) also holds
+// callers back, so other users of the same key are accounted for. After a 429 it holds
+// every caller until the next minute.
 type Budget struct {
-	limit, bgLimit int
+	limit, reserve int
 	now            func() time.Time
 	sleep          func(ctx context.Context, d time.Duration) error
 
@@ -49,7 +59,12 @@ type Budget struct {
 	grants  []time.Time // ring of the latest grant times, oldest at head
 	head, n int
 	blocked time.Time
-	stats   BudgetStats
+	// apiMin is the wall-clock minute of apiLeft, the credits the API last
+	// reported left in it minus the grants since.
+	apiMin       time.Time
+	apiLeft      int
+	waitingInter int
+	stats        BudgetStats
 }
 
 type BudgetStats struct {
@@ -58,11 +73,13 @@ type BudgetStats struct {
 	Interactive uint64
 	Background  uint64
 	RateLimited uint64
+	// APILeft is what the API last reported left in the current minute, -1 when unknown.
+	APILeft int
 }
 
 func NewBudget(limit, reserve int) *Budget {
 	return &Budget{
-		limit: limit, bgLimit: max(1, limit-reserve), now: time.Now, sleep: sleepCtx,
+		limit: limit, reserve: min(reserve, limit-1), now: time.Now, sleep: sleepCtx,
 		grants: make([]time.Time, limit),
 	}
 }
@@ -81,9 +98,18 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // Wait takes one credit, blocking until the window has room for the priority of ctx.
 func (b *Budget) Wait(ctx context.Context) error {
 	p := priorityOf(ctx)
-	allowed := b.limit
+	allowed, floor := b.limit, 0
 	if p == Background {
-		allowed = b.bgLimit
+		allowed, floor = b.limit-b.reserve, b.reserve
+	} else {
+		b.mu.Lock()
+		b.waitingInter++
+		b.mu.Unlock()
+		defer func() {
+			b.mu.Lock()
+			b.waitingInter--
+			b.mu.Unlock()
+		}()
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -92,14 +118,22 @@ func (b *Budget) Wait(ctx context.Context) error {
 		b.mu.Lock()
 		now := b.now()
 		b.expire(now)
+		minute := now.Truncate(time.Minute)
 		var wait time.Duration
 		switch {
 		case now.Before(b.blocked):
 			wait = b.blocked.Sub(now)
 		case b.n >= allowed:
 			wait = b.at(b.n - allowed).Add(budgetWindow).Sub(now)
+		case minute.Equal(b.apiMin) && b.apiLeft <= floor:
+			wait = minute.Add(time.Minute + time.Second).Sub(now)
+		case p == Background && b.waitingInter > 0:
+			wait = 5 * time.Millisecond
 		default:
 			b.push(now)
+			if minute.Equal(b.apiMin) {
+				b.apiLeft--
+			}
 			if p == Background {
 				b.stats.Background++
 			} else {
@@ -112,6 +146,31 @@ func (b *Budget) Wait(ctx context.Context) error {
 		if err := b.sleep(ctx, max(wait, time.Millisecond)); err != nil {
 			return err
 		}
+	}
+}
+
+// Observe charges what a request cost beyond the one credit Wait took, and
+// adopts the API's count of credits left in the minute the request was sent.
+// A request sent within a second of a minute boundary may have been counted
+// in either minute, so its count is ignored.
+func (b *Budget) Observe(sent time.Time, cost, left int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for range cost - 1 {
+		if b.n == len(b.grants) {
+			break
+		}
+		b.push(b.now())
+	}
+	minute := sent.Truncate(time.Minute)
+	if left < 0 || sent.Sub(minute) < time.Second || sent.Sub(minute) > 59*time.Second {
+		return
+	}
+	switch {
+	case minute.Equal(b.apiMin):
+		b.apiLeft = min(b.apiLeft, left)
+	case minute.After(b.apiMin):
+		b.apiMin, b.apiLeft = minute, left
 	}
 }
 
@@ -128,9 +187,13 @@ func (b *Budget) Exhausted() {
 func (b *Budget) Stats() BudgetStats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.expire(b.now())
+	now := b.now()
+	b.expire(now)
 	s := b.stats
-	s.LastMinute, s.Limit = b.n, b.limit
+	s.LastMinute, s.Limit, s.APILeft = b.n, b.limit, -1
+	if now.Truncate(time.Minute).Equal(b.apiMin) {
+		s.APILeft = b.apiLeft
+	}
 	return s
 }
 
@@ -147,15 +210,3 @@ func (b *Budget) push(t time.Time) {
 	b.grants[(b.head+b.n)%len(b.grants)] = t
 	b.n++
 }
-
-// Background returns a view of the budget whose requests always use the
-// background share, for work no user is waiting on (indicator warm-up).
-func (b *Budget) Background() Exhauster { return backgroundBudget{b} }
-
-type backgroundBudget struct{ b *Budget }
-
-func (v backgroundBudget) Wait(ctx context.Context) error {
-	return v.b.Wait(WithPriority(ctx, Background))
-}
-
-func (v backgroundBudget) Exhausted() { v.b.Exhausted() }

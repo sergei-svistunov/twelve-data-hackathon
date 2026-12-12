@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"events/app/datasource/twelvedata"
+	"events/app/datasource/twelvedata/tdtest"
 	"events/app/platform/sqlite"
 	"events/app/rule"
 )
@@ -130,7 +131,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	h := &harness{t: t, db: db, rules: rule.NewRepository(db), clk: &clock{t: start}}
 	h.mkt = &fakeMarket{clk: h.clk, candles: map[string][]bar{}, earnings: map[string]string{}, hits: map[string]int{}}
-	h.srv = httptest.NewServer(h.mkt)
+	h.srv = httptest.NewServer(tdtest.Batch(h.mkt))
 	t.Cleanup(func() {
 		h.stop()
 		h.srv.Close()

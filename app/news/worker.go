@@ -23,7 +23,9 @@ type Market interface {
 }
 
 type Config struct {
-	// Rate caps polls per minute, leaving the rest of the background credit share to daily rules.
+	// Rate caps polls per minute. /press_releases does not batch, so news is
+	// the main consumer of the background share; batched daily refreshes and
+	// warm-ups need few credits of the rest.
 	Rate int
 	// MinInterval is the shortest time between two polls of one symbol.
 	MinInterval time.Duration
@@ -83,13 +85,13 @@ type summary struct {
 
 func NewWorker(src Source, market Market, repo *Repository, log *slog.Logger, cfg Config) *Worker {
 	if cfg.Rate <= 0 {
-		cfg.Rate = 200
+		cfg.Rate = 400
 	}
 	if cfg.MinInterval == 0 {
 		cfg.MinInterval = 2 * time.Minute
 	}
 	if cfg.Parallel <= 0 {
-		cfg.Parallel = 4
+		cfg.Parallel = 16
 	}
 	if cfg.Tick == 0 {
 		cfg.Tick = 250 * time.Millisecond

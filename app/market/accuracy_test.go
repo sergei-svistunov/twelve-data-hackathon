@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"events/app/datasource/twelvedata"
 	"events/app/platform/config"
 )
 
@@ -120,7 +121,7 @@ func TestRecordGolden(t *testing.T) {
 	if os.Getenv("TD_ACCURACY") != "1" || key == "" {
 		t.Skip("set TD_ACCURACY=1 and TD_API_KEY to record against the live API")
 	}
-	src := NewTDSource(key)
+	src := NewTDSource(twelvedata.New(twelvedata.Config{APIKey: key}))
 	for _, symbol := range []string{"BTC/USD", "EUR/USD"} {
 		const interval = "5min"
 		candles, err := src.Candles(context.Background(), symbol, interval, 300)
@@ -161,15 +162,19 @@ func fetchIndicator(key, endpoint, symbol, interval string, n int) (map[string]m
 	q.Set("interval", interval)
 	q.Set("outputsize", strconv.Itoa(n))
 	q.Set("timezone", "UTC")
-	q.Set("apikey", key)
-	resp, err := http.Get(defaultBaseURL + "/" + endpoint + "?" + q.Encode())
+	req, err := http.NewRequest(http.MethodGet, twelvedata.DefaultBaseURL+"/"+endpoint+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, redact(err)
+		return nil, err
+	}
+	req.Header.Set("Authorization", "apikey "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, redact(err)
+		return nil, err
 	}
 	var doc struct {
 		Status  string              `json:"status"`

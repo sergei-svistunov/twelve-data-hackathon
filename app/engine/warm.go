@@ -8,7 +8,9 @@ import (
 )
 
 const (
-	warmWorkers  = 4
+	// warmWorkers fetch together so warm-ups of one interval share a
+	// /time_series batch (up to 120 symbols per credit).
+	warmWorkers  = 120
 	warmAttempts = 3
 	warmBackoff  = 5 * time.Second
 	warmSlow     = 10 * time.Minute

@@ -1,5 +1,6 @@
-// Package twelvedata is a REST client for the Twelve Data API. Every request costs
-// one credit, so identical requests are cached and de-duplicated.
+// Package twelvedata is a REST client for the Twelve Data API. Requests cost
+// credits from a per-minute budget, so identical requests are cached and
+// de-duplicated, and requests for different symbols are batched.
 package twelvedata
 
 import (
@@ -62,6 +63,7 @@ type Client struct {
 	fundTTL time.Duration
 	now     func() time.Time
 	cache   cache
+	batches batcher
 }
 
 func New(cfg Config) *Client {
@@ -88,7 +90,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-const maxBody = 16 << 20
+const maxBody = 64 << 20
 
 var apikeyParam = regexp.MustCompile(`(?i)(api_?key=)[^&\s"']*`)
 
@@ -123,6 +125,7 @@ func (c *Client) request(ctx context.Context, endpoint string, q url.Values) ([]
 	}
 	// The header keeps the key out of URLs, and so out of logged errors.
 	req.Header.Set("Authorization", "apikey "+c.key)
+	sent := c.now()
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -135,6 +138,17 @@ func (c *Client) request(ctx context.Context, endpoint string, q url.Values) ([]
 		return nil, fmt.Errorf("twelvedata: %s: %s", endpoint, c.redact(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if o, ok := c.limiter.(Observer); ok {
+		cost, cerr := strconv.Atoi(resp.Header.Get("Api-Credits-Request"))
+		left, lerr := strconv.Atoi(resp.Header.Get("Api-Credits-Left"))
+		if cerr != nil {
+			cost = 1
+		}
+		if lerr != nil {
+			left = -1
+		}
+		o.Observe(sent, cost, left)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return nil, fmt.Errorf("twelvedata: %s: read body: %s", endpoint, c.redact(err.Error()))

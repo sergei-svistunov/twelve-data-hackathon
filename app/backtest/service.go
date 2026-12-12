@@ -17,7 +17,8 @@ const (
 	DefaultDays = 30
 	MaxDays     = 365
 
-	maxParallel = 8
+	// maxParallel symbols run together so their requests share one batch.
+	maxParallel = twelvedata.MaxBatch
 	dayLayout   = "2006-01-02"
 	dailyIntvl  = "1day"
 )
