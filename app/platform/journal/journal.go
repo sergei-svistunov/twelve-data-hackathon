@@ -1,0 +1,329 @@
+// Package journal is an append-only log of records in segment files. It is
+// synchronous and has no goroutines: the caller owns the single writer.
+//
+// A record is framed as u32 length | u32 crc32c | payload, little-endian. Its
+// LSN is its byte offset in the whole log; a segment file is named after the
+// LSN of its first record and records never span segments. Append returns
+// only after the records are fsynced. After any write or sync error the
+// journal is failed and refuses further appends: what reached the disk is
+// unknown, so the process must stop and recover on restart.
+package journal
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+const (
+	headerSize = 8
+	segSuffix  = ".seg"
+
+	DefaultSegmentSize = 64 << 20
+	DefaultMaxRecord   = 64 << 20
+)
+
+var crcTable = crc32.MakeTable(crc32.Castagnoli)
+
+// ErrFailed wraps the error that made the journal stop accepting appends.
+var ErrFailed = errors.New("journal: failed")
+
+// ErrTooLarge is returned for a record above Options.MaxRecord; the journal
+// stays usable.
+var ErrTooLarge = errors.New("journal: record too large")
+
+type Options struct {
+	// SegmentSize is the size after which a new segment is started.
+	SegmentSize int64
+	// MaxRecord bounds one record, on write and on recovery.
+	MaxRecord int
+}
+
+type Journal struct {
+	dir   string
+	opts  Options
+	lock  *os.File
+	f     *os.File
+	base  uint64 // LSN of the open segment's first byte
+	size  int64  // bytes in the open segment
+	buf   []byte
+	err   error
+	segs  int
+	bytes uint64
+}
+
+// Open locks dir against a second process, recovers the log and calls replay
+// for every record in LSN order. A torn or corrupt tail of the last segment
+// (a crash mid-append) is truncated and synced; a bad record in an earlier,
+// sealed segment is an error, because that data had been acknowledged.
+func Open(dir string, opts Options, replay func(lsn uint64, payload []byte) error) (*Journal, error) {
+	if opts.SegmentSize <= 0 {
+		opts.SegmentSize = DefaultSegmentSize
+	}
+	if opts.MaxRecord <= 0 {
+		opts.MaxRecord = DefaultMaxRecord
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "LOCK"), os.O_CREATE|os.O_RDWR, 0o640)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("journal: %s is used by another process: %w", dir, err)
+	}
+	j := &Journal{dir: dir, opts: opts, lock: lock}
+	if err := j.recover(replay); err != nil {
+		_ = j.Close()
+		return nil, err
+	}
+	return j, nil
+}
+
+func segName(base uint64) string { return fmt.Sprintf("%020d%s", base, segSuffix) }
+
+func (j *Journal) segments() ([]uint64, error) {
+	ents, err := os.ReadDir(j.dir)
+	if err != nil {
+		return nil, err
+	}
+	var bases []uint64
+	for _, e := range ents {
+		name, ok := strings.CutSuffix(e.Name(), segSuffix)
+		if !ok {
+			continue
+		}
+		b, err := strconv.ParseUint(name, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("journal: unexpected file %s", e.Name())
+		}
+		bases = append(bases, b)
+	}
+	slices.Sort(bases)
+	return bases, nil
+}
+
+func (j *Journal) recover(replay func(uint64, []byte) error) error {
+	bases, err := j.segments()
+	if err != nil {
+		return err
+	}
+	next := uint64(0)
+	for i, base := range bases {
+		if base != next {
+			return fmt.Errorf("journal: segment %s should start at %d: a segment is missing", segName(base), next)
+		}
+		last := i == len(bases)-1
+		path := filepath.Join(j.dir, segName(base))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		good, bad := scan(data, j.opts.MaxRecord, func(off int, payload []byte) error {
+			if replay == nil {
+				return nil
+			}
+			return replay(base+uint64(off), payload)
+		})
+		if bad != nil && !errors.Is(bad, errTorn) {
+			return bad
+		}
+		if bad != nil && !last {
+			return fmt.Errorf("journal: sealed segment %s is corrupt at offset %d", segName(base), good)
+		}
+		if last {
+			f, err := os.OpenFile(path, os.O_RDWR, 0o640)
+			if err != nil {
+				return err
+			}
+			if good < len(data) {
+				if err := f.Truncate(int64(good)); err != nil {
+					_ = f.Close()
+					return err
+				}
+				if err := f.Sync(); err != nil {
+					_ = f.Close()
+					return err
+				}
+			}
+			if _, err := f.Seek(int64(good), io.SeekStart); err != nil {
+				_ = f.Close()
+				return err
+			}
+			j.f, j.base, j.size = f, base, int64(good)
+		}
+		next = base + uint64(good)
+		j.bytes = next
+	}
+	j.segs = len(bases)
+	if j.f == nil {
+		return j.create(0)
+	}
+	return nil
+}
+
+var errTorn = errors.New("journal: torn record")
+
+// scan calls fn for each intact record and returns the end of the last one.
+// bad is errTorn for a frame that is cut short, zero-length or fails its
+// checksum, or the error fn returned.
+func scan(data []byte, maxRecord int, fn func(off int, payload []byte) error) (good int, bad error) {
+	pos := 0
+	for pos < len(data) {
+		if len(data)-pos < headerSize {
+			return pos, errTorn
+		}
+		n := binary.LittleEndian.Uint32(data[pos:])
+		sum := binary.LittleEndian.Uint32(data[pos+4:])
+		if n == 0 || int64(n) > int64(maxRecord) || int64(n) > int64(len(data)-pos-headerSize) {
+			return pos, errTorn
+		}
+		payload := data[pos+headerSize : pos+headerSize+int(n)]
+		if crc32.Checksum(payload, crcTable) != sum {
+			return pos, errTorn
+		}
+		if err := fn(pos, payload); err != nil {
+			return pos, err
+		}
+		pos += headerSize + int(n)
+	}
+	return pos, nil
+}
+
+// create starts a segment at base and syncs the directory, so the new file
+// survives a crash before its first record is acknowledged.
+func (j *Journal) create(base uint64) error {
+	f, err := os.OpenFile(filepath.Join(j.dir, segName(base)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	if err := syncDir(j.dir); err != nil {
+		_ = f.Close()
+		return err
+	}
+	j.f, j.base, j.size = f, base, 0
+	j.segs++
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}
+
+// Append writes the records and syncs them. lsns are their positions; sealed
+// reports that a segment was completed during the call.
+func (j *Journal) Append(records [][]byte) (lsns []uint64, sealed bool, err error) {
+	if j.err != nil {
+		return nil, false, j.err
+	}
+	for _, r := range records {
+		if len(r) == 0 || len(r) > j.opts.MaxRecord {
+			return nil, false, fmt.Errorf("%w: %d bytes (1..%d)", ErrTooLarge, len(r), j.opts.MaxRecord)
+		}
+	}
+	lsns = make([]uint64, 0, len(records))
+	j.buf = j.buf[:0]
+	pending := int64(0)
+	for _, r := range records {
+		need := int64(headerSize + len(r))
+		if j.size+pending > 0 && j.size+pending+need > j.opts.SegmentSize {
+			if err := j.seal(); err != nil {
+				return nil, false, j.fail(err)
+			}
+			sealed, pending = true, 0
+		}
+		lsns = append(lsns, j.base+uint64(j.size+pending))
+		j.buf = binary.LittleEndian.AppendUint32(j.buf, uint32(len(r)))
+		j.buf = binary.LittleEndian.AppendUint32(j.buf, crc32.Checksum(r, crcTable))
+		j.buf = append(j.buf, r...)
+		pending += need
+	}
+	if err := j.flush(); err != nil {
+		return nil, false, j.fail(err)
+	}
+	if err := j.f.Sync(); err != nil {
+		return nil, false, j.fail(err)
+	}
+	return lsns, sealed, nil
+}
+
+func (j *Journal) flush() error {
+	if len(j.buf) == 0 {
+		return nil
+	}
+	n, err := j.f.Write(j.buf)
+	j.size += int64(n)
+	j.bytes += uint64(n)
+	j.buf = j.buf[:0]
+	return err
+}
+
+// seal writes and syncs what is buffered for the open segment, then starts
+// the next one.
+func (j *Journal) seal() error {
+	if err := j.flush(); err != nil {
+		return err
+	}
+	if err := j.f.Sync(); err != nil {
+		return err
+	}
+	if err := j.f.Close(); err != nil {
+		return err
+	}
+	return j.create(j.base + uint64(j.size))
+}
+
+func (j *Journal) fail(err error) error {
+	j.err = fmt.Errorf("%w: %w", ErrFailed, err)
+	return j.err
+}
+
+// Stats reports the log size and number of segments.
+func (j *Journal) Stats() (bytes uint64, segments int) { return j.bytes, j.segs }
+
+// Empty reports whether dir holds no journal records (or does not exist).
+func Empty(dir string) (bool, error) {
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), segSuffix) {
+			if info, err := e.Info(); err != nil || info.Size() > 0 {
+				return false, err
+			}
+		}
+	}
+	return true, nil
+}
+
+func (j *Journal) Close() error {
+	var err error
+	if j.f != nil {
+		err = j.f.Close()
+		j.f = nil
+	}
+	if j.lock != nil {
+		_ = j.lock.Close()
+		j.lock = nil
+	}
+	return err
+}
