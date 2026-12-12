@@ -24,16 +24,16 @@ func New(log *slog.Logger) *gin.Engine {
 	return r
 }
 
+// requestLog logs failed requests only: a line per request cost more CPU than
+// handling a tick.
 func requestLog(log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		lvl := slog.LevelInfo
-		if c.Writer.Status() >= 500 || len(c.Errors) > 0 {
-			lvl = slog.LevelError
+		if c.Writer.Status() < 500 && len(c.Errors) == 0 {
+			return
 		}
-		log.Log(c.Request.Context(), lvl, "request",
-			"method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(),
+		log.Error("request", "method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(),
 			"dur", time.Since(start), "errors", c.Errors.String())
 	}
 }

@@ -3,9 +3,11 @@
 package eval
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -136,20 +138,47 @@ func NewController(svc *Service) *Controller {
 
 func (c *Controller) Register(g *gin.RouterGroup) { g.POST("/eval/ticks", c.ticks) }
 
-func (c *Controller) ticks(ctx *gin.Context) {
-	var body struct {
+const maxBody = 32 << 20
+
+// request is reused across requests so the body buffer keeps its capacity.
+type request struct {
+	buf  bytes.Buffer
+	body struct {
 		Ticks []tickIn `json:"ticks"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(ctx.Writer, ctx.Request.Body, 32<<20))
-	if err := dec.Decode(&body); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": rule.JSONError(err)})
+}
+
+var requests = sync.Pool{New: func() any { return new(request) }}
+
+// decode reads and parses a request body; the ticks are valid until the request is put back.
+func (r *request) decode(body io.Reader) ([]tickIn, string) {
+	r.buf.Reset()
+	if _, err := r.buf.ReadFrom(io.LimitReader(body, maxBody+1)); err != nil {
+		return nil, "request body: " + err.Error()
+	}
+	if r.buf.Len() > maxBody {
+		return nil, fmt.Sprintf("request body: larger than %d MiB; send fewer ticks per request", maxBody>>20)
+	}
+	// nil tells a missing "ticks" from an empty array.
+	r.body.Ticks = nil
+	if err := json.Unmarshal(r.buf.Bytes(), &r.body); err != nil {
+		return nil, rule.JSONError(err)
+	}
+	if r.body.Ticks == nil {
+		return nil, "ticks: required array of {symbol, price, timestamp}"
+	}
+	return r.body.Ticks, ""
+}
+
+func (c *Controller) ticks(ctx *gin.Context) {
+	req := requests.Get().(*request)
+	defer requests.Put(req)
+	ticks, bad := req.decode(ctx.Request.Body)
+	if bad != "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": bad})
 		return
 	}
-	if body.Ticks == nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "ticks: required array of {symbol, price, timestamp}"})
-		return
-	}
-	n, err := c.svc.Apply(ctx.Request.Context(), body.Ticks)
+	n, err := c.svc.Apply(ctx.Request.Context(), ticks)
 	if bad, ok := err.(*BadRequest); ok {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": bad.Msg})
 		return
