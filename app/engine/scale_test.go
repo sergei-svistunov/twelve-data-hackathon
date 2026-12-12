@@ -199,3 +199,21 @@ type countingRuntime struct{ removed int }
 
 func (c *countingRuntime) RuleAdded(string, *rule.Rule) {}
 func (c *countingRuntime) RuleRemoved(*rule.Rule)       { c.removed++ }
+
+func TestSymbolMatchIgnoresCaseButAlertKeepsSpelling(t *testing.T) {
+	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	e.AddRule("u1", mustRule(t, repo, "r1", `{"symbols":["eur/usd","SUPERf/USD"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`), nil)
+	e.Sync()
+	if err := e.Ingest([]Tick{tick(rule.SymbolKey("EUR/USD"), 2, 0), tick(rule.SymbolKey("SUPERf/USD"), 2, 0)}, true); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, a := range alertsOf(t, db) {
+		got[a.Symbol] = true
+	}
+	if !got["eur/usd"] || !got["SUPERf/USD"] || len(got) != 2 {
+		t.Fatalf("alerts for %v, want eur/usd and SUPERf/USD as the rule spells them", got)
+	}
+}

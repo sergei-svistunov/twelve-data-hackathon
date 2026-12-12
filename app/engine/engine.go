@@ -186,7 +186,8 @@ func (e *Engine) AddRule(user string, r *rule.Rule, restored map[string]rule.Sta
 		if !ok {
 			st = r.NewState()
 		}
-		e.shardOf(sym).in <- &addSlot{user: user, rule: r, symbol: sym, state: st}
+		k := rule.SymbolKey(sym)
+		e.shardOf(k).in <- &addSlot{user: user, rule: r, symbol: k, name: sym, state: st}
 	}
 }
 
@@ -196,7 +197,8 @@ func (e *Engine) RemoveRule(id string, symbols []string) {
 	}
 	defer e.sendMu.RUnlock()
 	for _, sym := range symbols {
-		e.shardOf(sym).in <- &removeSlot{ruleID: id, symbol: sym}
+		k := rule.SymbolKey(sym)
+		e.shardOf(k).in <- &removeSlot{ruleID: id, symbol: k}
 	}
 }
 
@@ -302,7 +304,8 @@ type tickBatch struct {
 type addSlot struct {
 	user   string
 	rule   *rule.Rule
-	symbol string
+	symbol string // rule.SymbolKey of name
+	name   string
 	state  rule.State
 }
 
@@ -311,8 +314,10 @@ type removeSlot struct{ ruleID, symbol string }
 type barrier struct{ done chan struct{} }
 
 type slot struct {
-	user   string
-	rule   *rule.Rule
+	user string
+	rule *rule.Rule
+	// symbol is the rule's spelling, used in alerts and rule_state; the
+	// shard indexes it by rule.SymbolKey.
 	symbol string
 	st     rule.State
 	dirty  bool
@@ -437,7 +442,7 @@ func (s *shard) handle(m msg) {
 		putBatch(v)
 	case *addSlot:
 		sym := s.symbol(v.symbol)
-		sym.slots = append(sym.slots, &slot{user: v.user, rule: v.rule, symbol: v.symbol, st: v.state})
+		sym.slots = append(sym.slots, &slot{user: v.user, rule: v.rule, symbol: v.name, st: v.state})
 		s.e.warm.rules(v.symbol, 1)
 		for _, ind := range v.rule.Indicators {
 			s.attach(sym, ind)

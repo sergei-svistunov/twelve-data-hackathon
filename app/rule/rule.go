@@ -87,6 +87,17 @@ func JSONError(err error) string {
 	return "invalid JSON: " + err.Error()
 }
 
+// SymbolKey is how ticks are matched to rules: Twelve Data symbols ignore case
+// (eur/usd is EUR/USD, and some, like SUPERf/USD, are mixed case), so they are
+// compared upper-cased; EVAL: names are matched exactly as sent. Rules and
+// alerts keep the spelling the user sent.
+func SymbolKey(s string) string {
+	if strings.HasPrefix(s, "EVAL:") {
+		return s
+	}
+	return strings.ToUpper(s)
+}
+
 func jsonKind(k reflect.Kind) string {
 	switch k {
 	case reflect.Slice, reflect.Array:
@@ -117,12 +128,8 @@ func Build(req Request) (*Rule, error) {
 		if s == "" || len(s) > maxSymbolBytes || strings.ContainsAny(s, " \t\r\n\",") {
 			return nil, fmt.Errorf("symbols[%d]: %q is not a valid symbol", i, s)
 		}
-		// The feed reports canonical upper-case symbols; EVAL: names are matched as sent.
-		if !strings.HasPrefix(s, "EVAL:") {
-			s = strings.ToUpper(s)
-		}
-		if !seen[s] {
-			seen[s] = true
+		if k := SymbolKey(s); !seen[k] {
+			seen[k] = true
 			symbols = append(symbols, s)
 		}
 	}
@@ -147,6 +154,15 @@ func compact(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return b.Bytes()
+}
+
+func (r *Rule) hasEval() bool {
+	for _, s := range r.Symbols {
+		if strings.HasPrefix(s, "EVAL:") {
+			return true
+		}
+	}
+	return false
 }
 
 // classify decides the Mode and collects the data the rule needs.
@@ -188,12 +204,16 @@ func (r *Rule) classify() error {
 		return fmt.Errorf("condition: a news rule is evaluated on the latest daily candle, so indicator %s cannot be used; use interval \"1day\" or create a separate stream rule", firstIntraday)
 	case news && crossing != "":
 		return fmt.Errorf("condition: %s cannot be used in a news rule (it is evaluated once per news item, not on a series); use gt, gte, lt or lte", crossing)
+	case news && r.hasEval():
+		return errors.New("symbols: EVAL: symbols only get ticks from /eval/ticks, so a news rule never fires on them; use real symbols")
 	case news:
 		r.Mode = News
 		r.DailyData = daily || price
 		return nil
 	case daily && intraday:
 		return fmt.Errorf("condition: cannot mix intraday indicator %s with daily data %s in one rule; create two rules", firstIntraday, firstDaily)
+	case daily && r.hasEval():
+		return fmt.Errorf("symbols: EVAL: symbols have no daily candles or fundamentals (they only get ticks from /eval/ticks), so %s cannot be used; use an intraday interval", firstDaily)
 	case daily:
 		r.Mode = Daily
 		return nil

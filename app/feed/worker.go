@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"events/app/engine"
+	"events/app/rule"
 	tdfeed "events/internal/feed"
 )
 
@@ -37,9 +38,12 @@ type Worker struct {
 
 	mu      sync.Mutex
 	refs    map[string]int
-	conn    *websocket.Conn
 	wake    chan struct{}
 	pending map[string]bool
+	// drop holds symbols to unsubscribe. Both sets are written to the socket
+	// only by the maintain goroutine, so a subscribe and an unsubscribe of one
+	// symbol cannot reach the server in the wrong order.
+	drop map[string]bool
 	// failed holds symbols the server refused (plan or exchange entitlement)
 	// with the time of the next attempt; they are retried with backoff.
 	failed map[string]retry
@@ -53,7 +57,7 @@ type retry struct {
 func NewWorker(url string, eng *engine.Engine, log *slog.Logger) *Worker {
 	return &Worker{
 		url: url, eng: eng, log: log, refs: map[string]int{}, wake: make(chan struct{}, 1),
-		pending: map[string]bool{}, failed: map[string]retry{},
+		pending: map[string]bool{}, drop: map[string]bool{}, failed: map[string]retry{},
 	}
 }
 
@@ -76,6 +80,7 @@ func (w *Worker) Subscribe(symbols []string) {
 		}
 		if w.refs[s]++; w.refs[s] == 1 {
 			w.pending[s] = true
+			delete(w.drop, s)
 		}
 	}
 	w.mu.Unlock()
@@ -83,7 +88,6 @@ func (w *Worker) Subscribe(symbols []string) {
 }
 
 func (w *Worker) Unsubscribe(symbols []string) {
-	var drop []string
 	w.mu.Lock()
 	for _, s := range symbols {
 		if !IsReal(s) {
@@ -93,14 +97,11 @@ func (w *Worker) Unsubscribe(symbols []string) {
 			delete(w.refs, s)
 			delete(w.pending, s)
 			delete(w.failed, s)
-			drop = append(drop, s)
+			w.drop[s] = true
 		}
 	}
-	conn := w.conn
 	w.mu.Unlock()
-	if conn != nil && len(drop) > 0 {
-		w.send(conn, "unsubscribe", drop)
-	}
+	w.poke()
 }
 
 // Failed is the number of wanted symbols the server currently refuses.
@@ -160,19 +161,14 @@ func (w *Worker) session(ctx context.Context) error {
 	conn.SetReadLimit(1 << 20)
 
 	w.mu.Lock()
-	w.conn = conn
 	all := make([]string, 0, len(w.refs))
 	for s := range w.refs {
 		all = append(all, s)
 	}
-	w.pending = map[string]bool{}
+	// A new connection starts with no subscriptions: subscribe what is wanted now.
+	w.pending, w.drop = map[string]bool{}, map[string]bool{}
 	w.failed = map[string]retry{}
 	w.mu.Unlock()
-	defer func() {
-		w.mu.Lock()
-		w.conn = nil
-		w.mu.Unlock()
-	}()
 	sort.Strings(all)
 	w.subscribeChunks(conn, all)
 
@@ -208,15 +204,15 @@ func (w *Worker) session(ctx context.Context) error {
 	}
 }
 
-// intern returns a stable string for a symbol without allocating once seen;
-// the map lives as long as one connection and holds only symbols it streamed.
+// intern returns the symbol's match key (rule.SymbolKey) without allocating
+// once seen; the map lives as long as one connection and holds only symbols it streamed.
 func intern(names map[string]string, b []byte) string {
 	if s, ok := names[string(b)]; ok {
 		return s
 	}
 	s := string(b)
-	names[s] = s
-	return s
+	names[s] = rule.SymbolKey(s)
+	return names[s]
 }
 
 type subscribeStatus struct {
@@ -296,8 +292,16 @@ func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 			for s := range w.pending {
 				add = append(add, s)
 			}
-			w.pending = map[string]bool{}
+			drop := make([]string, 0, len(w.drop))
+			for s := range w.drop {
+				drop = append(drop, s)
+			}
+			w.pending, w.drop = map[string]bool{}, map[string]bool{}
 			w.mu.Unlock()
+			sort.Strings(drop)
+			if len(drop) > 0 {
+				w.send(conn, "unsubscribe", drop)
+			}
 			sort.Strings(add)
 			w.subscribeChunks(conn, add)
 		}

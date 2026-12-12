@@ -83,6 +83,9 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 		if err != nil {
 			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: timestamp %q must be an RFC 3339 time like 2026-12-12T15:00:00.480Z", i, t.Timestamp)}
 		}
+		if ts.Year() < 1970 || ts.Year() > 2200 {
+			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: timestamp %q must be between 1970 and 2200", i, t.Timestamp)}
+		}
 		ticks[i] = engine.Tick{Symbol: t.Symbol, Price: *t.Price, TS: ts.UTC()}
 	}
 

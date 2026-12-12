@@ -154,12 +154,12 @@ func BenchmarkStepCrossing(b *testing.B) {
 	}
 }
 
-func TestSymbolsAreUpperCasedExceptEval(t *testing.T) {
+func TestSymbolsKeepSpellingAndDedupeByKey(t *testing.T) {
 	r, err := Parse([]byte(`{"symbols":["eur/usd","EUR/USD","EVAL:mixedCase"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"EUR/USD", "EVAL:mixedCase"}; !slices.Equal(r.Symbols, want) {
+	if want := []string{"eur/usd", "EVAL:mixedCase"}; !slices.Equal(r.Symbols, want) {
 		t.Fatalf("symbols %q, want %q", r.Symbols, want)
 	}
 }
@@ -204,5 +204,28 @@ func TestWrongJSONTypeNamesTheField(t *testing.T) {
 	_, err := Parse([]byte(`{"symbols":"AAPL","condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`))
 	if err == nil || err.Error() != "symbols: must be an array, got a JSON string" {
 		t.Fatalf("error %v", err)
+	}
+}
+
+func TestEvalSymbolsOnlyInStreamRules(t *testing.T) {
+	for _, cond := range []string{
+		`{"left":{"indicator":{"name":"sma","interval":"1day"}},"op":"gt","right":{"value":1}}`,
+		`{"left":{"field":"statistics.x"},"op":"gt","right":{"value":1}}`,
+		`{"left":{"news":{}},"op":"gt","right":{"value":0}}`,
+	} {
+		_, err := Parse([]byte(`{"symbols":["EVAL:A"],"condition":` + cond + `}`))
+		if err == nil || !strings.Contains(err.Error(), "EVAL:") {
+			t.Errorf("%s on EVAL:A: %v, want a 400 about EVAL symbols", cond, err)
+		}
+	}
+}
+
+func TestMultiOutputIndicatorNeedsOutput(t *testing.T) {
+	_, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"stoch","interval":"1day"}},"op":"gt","right":{"value":80}}}`))
+	if err == nil || !strings.Contains(err.Error(), "output: required, stoch returns several series (slow_k, slow_d)") {
+		t.Fatalf("stoch without output: %v", err)
+	}
+	if _, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"stoch","interval":"1day","output":"slow_k"}},"op":"gt","right":{"value":80}}}`)); err != nil {
+		t.Fatal(err)
 	}
 }

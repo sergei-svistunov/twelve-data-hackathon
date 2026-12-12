@@ -5,6 +5,7 @@ package daily
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"sort"
 	"time"
@@ -181,6 +182,7 @@ func (s *Service) remote(ctx context.Context, sym string, ind *rule.Indicator, d
 		// indicator is unavailable, other rules on the symbol still run.
 		var outErr *twelvedata.OutputError
 		if errors.As(err, &outErr) {
+			slog.Warn("daily indicator has no such output; comparisons with it are false", "symbol", sym, "indicator", ind.Key, "err", outErr)
 			return nil
 		}
 		return err

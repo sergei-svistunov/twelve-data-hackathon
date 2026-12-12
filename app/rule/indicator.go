@@ -79,6 +79,14 @@ var defaultParams = map[string]map[string]float64{
 
 var defaultOutput = map[string]string{"macd": "macd", "bbands": "middle_band"}
 
+// multiOutput are API indicators that return several series and no default;
+// without "output" a daily rule could never pick one.
+var multiOutput = map[string]string{
+	"stoch": "slow_k, slow_d", "stochf": "fast_k, fast_d", "stochrsi": "k, d", "aroon": "aroon_down, aroon_up",
+	"macdext": "macd, macd_signal, macd_hist", "keltner": "upper_line, middle_line, lower_line", "mama": "mama, fama",
+	"kst": "kst, kst_signal", "ichimoku": "tenkan_sen, kijun_sen, senkou_span_a, senkou_span_b, chikou_span",
+}
+
 var indicatorOutputs = map[string][]string{
 	"macd":   {"macd", "macd_signal", "macd_hist"},
 	"bbands": {"upper_band", "middle_band", "lower_band"},
@@ -184,6 +192,9 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 		if _, err := market.New(ind.Name, market.Params(ind.Params)); err != nil {
 			return nil, fmt.Errorf("%s.%v", path, err)
 		}
+	}
+	if outs, ok := multiOutput[ind.Name]; ok && ind.Output == "" {
+		return nil, fmt.Errorf("%s.output: required, %s returns several series (%s)", path, ind.Name, outs)
 	}
 	if outs := indicatorOutputs[ind.Name]; len(outs) > 0 {
 		if ind.Output == "" {
