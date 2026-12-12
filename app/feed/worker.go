@@ -17,10 +17,7 @@ import (
 	tdfeed "events/internal/feed"
 )
 
-const (
-	heartbeatEvery = 10 * time.Second
-	maxBatch       = 512
-)
+const heartbeatEvery = 10 * time.Second
 
 type Worker struct {
 	url string
@@ -153,7 +150,6 @@ func (w *Worker) session(ctx context.Context) error {
 	go w.maintain(ctx, conn)
 
 	var p tdfeed.Price
-	batch := make([]engine.Tick, 0, maxBatch)
 	for {
 		_, msg, err := conn.Read(ctx)
 		if err != nil {
@@ -162,8 +158,8 @@ func (w *Worker) session(ctx context.Context) error {
 		if !tdfeed.ParsePrice(msg, &p) {
 			continue
 		}
-		batch = append(batch[:0], engine.Tick{Symbol: string(p.Sym), Price: p.Price, TS: tickTime(p.TS)})
-		_ = w.eng.Ingest(batch, false)
+		// Ingest hands the slice to a shard goroutine without copying, so each message gets its own.
+		_ = w.eng.Ingest([]engine.Tick{{Symbol: string(p.Sym), Price: p.Price, TS: tickTime(p.TS)}}, false)
 	}
 }
 
