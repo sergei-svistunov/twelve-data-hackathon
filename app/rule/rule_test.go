@@ -174,6 +174,9 @@ func TestIndicatorParams(t *testing.T) {
 		`{"name":"sma","interval":"1day","time_period":"20"}`:   `time_period: must be a JSON number: 20, not "20"`,
 		`{"name":"ema","interval":"5min","ma_type":"SMA"}`:      "ma_type: ema on intraday intervals takes only time_period",
 		`{"name":"sma","interval":"1day","time_period":[1]}`:    "time_period: must be a number or a non-empty string",
+		`{"name":"sma","interval":"1day","outputsize":5000}`:    "outputsize: not an indicator parameter",
+		`{"name":"sma","interval":"1day","symbol":"MSFT"}`:      "symbol: not an indicator parameter",
+		`{"name":"sma","interval":"1day","Time-Period":3}`:      "Time-Period: not an indicator parameter",
 	}
 	for ind, want := range bad {
 		_, err := Parse([]byte(rule(ind)))

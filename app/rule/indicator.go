@@ -96,6 +96,10 @@ var knownIndicators = toSet(
 	"avg", "ht_trendline", "ht_dcperiod", "ht_dcphase", "ht_trendmode", "mama", "lma", "ma", "pivot_points_hl",
 )
 
+// reservedParams are request keys the engine sets itself on API calls.
+var reservedParams = toSet("symbol", "interval", "outputsize", "apikey", "format", "timezone", "start_date",
+	"end_date", "date", "order", "dp", "prepost", "delimiter", "include_ohlc", "exchange", "mic_code", "country", "type")
+
 func toSet(s ...string) map[string]bool {
 	m := make(map[string]bool, len(s))
 	for _, v := range s {
@@ -142,6 +146,9 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 				return nil, fmt.Errorf("%s.output: must be a string", path)
 			}
 		default:
+			if reservedParams[k] || !validEndpoint(k) {
+				return nil, fmt.Errorf("%s.%s: not an indicator parameter (parameters are lower-case names like time_period; symbol, interval, outputsize and other request keys are set by the engine)", path, k)
+			}
 			var f float64
 			if err := json.Unmarshal(v, &f); err == nil {
 				ind.Params[k] = f

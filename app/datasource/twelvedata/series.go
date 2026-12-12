@@ -77,13 +77,17 @@ func (c *Client) TimeSeries(ctx context.Context, symbol, interval string, output
 
 // Indicator returns the latest outputsize values of the selected output, oldest first. The result is shared with the cache: do not modify it.
 func (c *Client) Indicator(ctx context.Context, symbol string, spec IndicatorSpec, outputsize int) ([]Point, error) {
-	q := url.Values{"symbol": {symbol}, "interval": {spec.Interval}, "outputsize": {strconv.Itoa(outputsize)}}
+	q := url.Values{}
 	for k, v := range spec.Params {
 		q.Set(k, strconv.FormatFloat(v, 'f', -1, 64))
 	}
 	for k, v := range spec.Text {
 		q.Set(k, v)
 	}
+	// Set last: rule parameters must not override the request itself.
+	q.Set("symbol", symbol)
+	q.Set("interval", spec.Interval)
+	q.Set("outputsize", strconv.Itoa(outputsize))
 	key := "ind|" + spec.Name + "|" + symbol + "|" + spec.Output + "|" + q.Encode() + "|" + c.day()
 	v, err := c.cache.do(ctx, key, c.ttl, func() (any, error) {
 		body, err := c.get(ctx, spec.Name, q)
