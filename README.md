@@ -51,7 +51,7 @@ Symbols the server refuses in `subscribe-status` (`fails`, e.g. "You are not aut
 
 ## Stream at scale
 
-A shard handles every message already queued before it commits, and one committer goroutine merges the pending writes of all shards into one transaction, so one fsync covers the alerts of many ticks and shards; the busier the stream, the larger the batches. A rule's state is written only when it changes. For WebSocket ticks `triggered_at` is the receive time (millisecond precision), because the feed `timestamp` is minute-aligned; candles still bucket by the feed timestamp. `detected_at` is `triggered_at` plus the elapsed monotonic time, so a wall-clock step cannot show up as latency.
+A shard handles every message already queued before it commits, and one committer goroutine merges the pending writes of all shards into one transaction, so one fsync covers the alerts of many ticks and shards; the busier the stream, the larger the batches. A rule's state is written only when it changes. `triggered_at` is the tick's own `timestamp` from the feed, as the task asks; Twelve Data sends it aligned to the minute, so it can be up to a minute before the tick arrived. `detected_at` is the moment the tick was received plus the elapsed monotonic time, so a wall-clock step cannot show up as latency; detection latency proper (receipt to commit) is what the load test reports.
 
 `./events loadtest` drives the real engine in-process (`--mode direct` like the feed worker, `--mode ws` through the WebSocket worker against a local simulated Twelve Data server, `--mode sync` like `/eval/ticks`) and prints ticks/s, alerts/s, heap and RSS every second and the receipt-to-commit latency at the end. Results on a 32-thread machine (GOGC=100):
 

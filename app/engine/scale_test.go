@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestTriggeredAtIsReceiveTimeForFeedTicks(t *testing.T) {
+func TestTriggeredAtIsTickTimestamp(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
 	defer func() { _ = db.Close() }()
 	defer e.Stop()
@@ -30,8 +30,8 @@ func TestTriggeredAtIsReceiveTimeForFeedTicks(t *testing.T) {
 	for _, a := range alertsOf(t, db) {
 		got[a.RuleID] = a.TriggeredAt
 	}
-	if want := recv.Truncate(time.Millisecond); !got["ws"].Equal(want) {
-		t.Fatalf("feed tick: triggered_at %v, want receive time %v", got["ws"], want)
+	if !got["ws"].Equal(minute) {
+		t.Fatalf("feed tick: triggered_at %v, want tick timestamp %v", got["ws"], minute)
 	}
 	if !got["ev"].Equal(evalTS) {
 		t.Fatalf("eval tick: triggered_at %v, want tick timestamp %v", got["ev"], evalTS)

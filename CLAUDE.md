@@ -64,7 +64,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - `.idea/` and `events.iml` are GoLand/IntelliJ project files (committed); `.idea/workspace.xml` is per-user and should stay uncommitted.
 - `.remember/` is local session-memory data from a Claude Code plugin; it is self-gitignored and not part of the project.
 - Engine rule commands and ticks share one channel per shard (ordered); call `e.Sync()` after `AddRule` in tests before relying on it.
-- Twelve Data tick `timestamp` is minute-aligned. Decision (user): for WebSocket ticks `triggered_at` is the receive time (latency stays honest, level 5 needs < 1 s); candles are still bucketed by the feed timestamp. `/eval/ticks` uses the request timestamp for both.
+- Twelve Data tick `timestamp` is minute-aligned. Decision (user, revised): `triggered_at` is the tick timestamp for every tick, WS included, because the task says "the time of the tick or candle, not the moment of detection"; `Tick.Recv` only anchors `detected_at`. `/eval/ticks` uses the request timestamp.
 - WSL2 steps the wall clock by ~2 s every ~30 s: measure latency on the monotonic clock (`time.Since` on an untouched `time.Now()`; `.UTC()` strips it).
 - Demo key (`apikey=demo`) only serves AAPL, EUR/USD, BTC/USD over REST and has no WebSocket; the real key has plan 610 credits/min.
 - `pkill -f <pattern>` kills your own shell when the pattern appears in the command line; use `pkill -x events`.

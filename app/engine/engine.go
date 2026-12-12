@@ -23,8 +23,8 @@ type Tick struct {
 	Price  float64
 	// TS is the market time of the tick; candles are bucketed by it.
 	TS time.Time
-	// Recv, when set, is when the tick reached the service and becomes the
-	// alert's triggered_at: the WebSocket timestamp is minute-aligned.
+	// Recv, when set, is when the tick reached the service; detected_at is
+	// measured from it on the monotonic clock.
 	Recv time.Time
 }
 
@@ -479,15 +479,15 @@ func (s *shard) markDirty(sl *slot) {
 	}
 }
 
-// alertFor builds the alert of a firing slot. For feed ticks detected_at is
-// triggered_at plus the monotonic time since receipt, so a step of the wall
-// clock cannot show up as detection latency.
+// alertFor builds the alert of a firing slot. triggered_at is the tick's own
+// timestamp, as the task requires. For feed ticks detected_at is the receive
+// time plus the monotonic time since receipt, so a step of the wall clock
+// cannot show up as detection latency.
 func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
 	at, det := t.TS.UTC(), time.Now()
 	if !t.Recv.IsZero() {
-		at = t.Recv.UTC().Truncate(time.Millisecond)
 		if el := det.Sub(t.Recv); el >= 0 {
-			det = at.Add(el)
+			det = t.Recv.Add(el)
 		}
 	}
 	return alert.Alert{
