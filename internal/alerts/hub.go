@@ -93,7 +93,11 @@ type Sub struct {
 }
 
 // Subscribe returns a subscription that will yield all events with Seq > since.
+// Subscribe returns nil if user is out of range.
 func (h *Hub) Subscribe(user uint32, since uint64) *Sub {
+	if user >= MaxUsers {
+		return nil
+	}
 	u := h.user(user)
 	s := &Sub{C: make(chan struct{}, 1), u: u, cursor: since}
 	u.mu.Lock()

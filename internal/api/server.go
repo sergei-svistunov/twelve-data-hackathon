@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"math"
 	"math/rand/v2"
@@ -141,21 +142,38 @@ func (s *Server) resp(r *RuleInfo) ruleResp {
 	return out
 }
 
-func (s *Server) add(user, symbol string, kind engine.Kind, level float64) *RuleInfo {
+var errFull = errors.New("capacity exceeded")
+
+func (s *Server) userID(name string) (uint32, bool) {
+	id := s.Users.Intern(name)
+	return id, id < alerts.MaxUsers
+}
+
+func (s *Server) add(user, symbol string, kind engine.Kind, level float64) (*RuleInfo, error) {
+	uid, ok := s.userID(user)
+	if !ok {
+		return nil, errFull
+	}
+	sid := s.Syms.Intern(symbol)
+	if sid >= engine.MaxSymbols {
+		return nil, errFull
+	}
 	r := &RuleInfo{
 		ID:      s.Store.NextID(),
 		User:    user,
-		UserID:  s.Users.Intern(user),
+		UserID:  uid,
 		Symbol:  symbol,
-		SymID:   s.Syms.Intern(symbol),
+		SymID:   sid,
 		Kind:    kind.String(),
 		Level:   level,
 		Created: time.Now().UnixNano(),
 	}
 	// Store before engine so an immediate fire can find the rule.
-	s.Store.Put(r)
+	if !s.Store.Put(r) {
+		return nil, errFull
+	}
 	s.Eng.AddRule(engine.Rule{ID: r.ID, User: r.UserID, Sym: r.SymID, Kind: kind, Level: level})
-	return r
+	return r, nil
 }
 
 func httpErr(w http.ResponseWriter, code int, msg string) {
@@ -179,7 +197,12 @@ func (s *Server) createRule(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "need user, symbol, kind (above|below), finite level")
 		return
 	}
-	writeJSON(w, s.resp(s.add(req.User, req.Symbol, kind, req.Level)))
+	ri, err := s.add(req.User, req.Symbol, kind, req.Level)
+	if err != nil {
+		httpErr(w, 503, err.Error())
+		return
+	}
+	writeJSON(w, s.resp(ri))
 }
 
 type bulkReq struct {
@@ -220,10 +243,12 @@ func (s *Server) bulkRules(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		d := rand.Float64() * req.Spread
-		if i&1 == 0 {
-			s.add(req.User, sym, engine.Above, last*(1+d))
-		} else {
-			s.add(req.User, sym, engine.Below, last*(1-d))
+		kind, level := engine.Above, last*(1+d)
+		if i&1 == 1 {
+			kind, level = engine.Below, last*(1-d)
+		}
+		if _, err := s.add(req.User, sym, kind, level); err != nil {
+			break
 		}
 		created++
 	}
@@ -326,7 +351,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	ctx := c.CloseRead(r.Context())
 
-	sub := s.Hub.Subscribe(s.Users.Intern(user), since)
+	uid, ok := s.userID(user)
+	if !ok {
+		c.Close(websocket.StatusTryAgainLater, errFull.Error())
+		return
+	}
+	sub := s.Hub.Subscribe(uid, since)
 	defer sub.Close()
 
 	var (

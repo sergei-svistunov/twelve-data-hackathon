@@ -49,8 +49,14 @@ func NewStore() *Store {
 
 func (s *Store) NextID() uint64 { return s.next.Add(1) }
 
-func (s *Store) Put(r *RuleInfo) {
+const MaxRules = maxChunks*chunkSize - 1
+
+// Put reports false when the store is full.
+func (s *Store) Put(r *RuleInfo) bool {
 	ci := r.ID >> chunkBits
+	if ci >= maxChunks {
+		return false
+	}
 	c := s.chunks[ci].Load()
 	if c == nil {
 		nc := new(chunk)
@@ -64,6 +70,7 @@ func (s *Store) Put(r *RuleInfo) {
 	s.mu.Lock()
 	s.byUser[r.UserID] = append(s.byUser[r.UserID], r.ID)
 	s.mu.Unlock()
+	return true
 }
 
 func (s *Store) Get(id uint64) *RuleInfo {
