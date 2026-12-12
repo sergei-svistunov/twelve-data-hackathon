@@ -160,3 +160,22 @@ func TestClientRetriesOnceAfter429WithBudget(t *testing.T) {
 		t.Fatalf("hits = %d, want 4: the retry happens once, not in a loop", hits.Load())
 	}
 }
+
+func TestBackgroundViewUsesBackgroundShare(t *testing.T) {
+	b := NewBudget(3, 2)
+	bg := b.Background()
+	if err := bg.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s := b.Stats(); s.Background != 1 || s.Interactive != 0 {
+		t.Fatalf("stats %+v", s)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := bg.Wait(ctx); err == nil {
+		t.Fatal("background share is 1 of 3 with 2 reserved; the second background request must wait")
+	}
+	if err := b.Wait(context.Background()); err != nil {
+		t.Fatal("interactive work still has its reserve:", err)
+	}
+}

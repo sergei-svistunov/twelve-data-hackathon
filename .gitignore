@@ -10,3 +10,4 @@ new.txt
 *.db-shm
 /events
 .claude/worktrees/
+events-*

@@ -61,9 +61,12 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	}
 	defer func() { _ = db.Close() }()
 
+	budget := twelvedata.NewBudget(590, 140)
 	eng := engine.New(db, log, runtime.NumCPU())
 	if key := os.Getenv("TD_API_KEY"); key != "" {
-		eng.Candles = market.NewTDSource(key)
+		src := market.NewTDSource(key)
+		src.Limiter = budget.Background()
+		eng.Candles = src
 	}
 	eng.Start()
 	defer eng.Stop()
@@ -95,7 +98,6 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 		return fmt.Errorf("load eval state: %w", err)
 	}
 
-	budget := twelvedata.NewBudget(590, 140)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
 	dailySvc := daily.NewService(td, nil)
 	dailyWorker := daily.NewWorker(dailySvc, daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})

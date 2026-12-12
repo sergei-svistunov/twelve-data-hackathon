@@ -147,3 +147,15 @@ func (b *Budget) push(t time.Time) {
 	b.grants[(b.head+b.n)%len(b.grants)] = t
 	b.n++
 }
+
+// Background returns a view of the budget whose requests always use the
+// background share, for work no user is waiting on (indicator warm-up).
+func (b *Budget) Background() Exhauster { return backgroundBudget{b} }
+
+type backgroundBudget struct{ b *Budget }
+
+func (v backgroundBudget) Wait(ctx context.Context) error {
+	return v.b.Wait(WithPriority(ctx, Background))
+}
+
+func (v backgroundBudget) Exhausted() { v.b.Exhausted() }

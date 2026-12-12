@@ -108,6 +108,12 @@ func (s *TDSource) Candles(ctx context.Context, symbol, interval string, n int) 
 	if err := json.Unmarshal(body, &ts); err != nil {
 		return nil, fmt.Errorf("time_series %s %s: HTTP %d: invalid JSON", symbol, interval, resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests || ts.Code == http.StatusTooManyRequests {
+		// A shared credit budget pauses every caller until the next minute.
+		if e, ok := s.Limiter.(interface{ Exhausted() }); ok {
+			e.Exhausted()
+		}
+	}
 	if ts.Status == "error" || resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("time_series %s %s: HTTP %d: %s", symbol, interval, resp.StatusCode, ts.Message)
 	}
