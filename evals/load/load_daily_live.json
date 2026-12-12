@@ -1,0 +1,1627 @@
+{
+ "generated": "2026-12-12",
+ "valid_until": "2026-12-13T00:00:00Z",
+ "valid_note": "live daily rules on instruments that had daily candles at generation time",
+ "validation": [],
+ "daily": [],
+ "fundamentals": [],
+ "stream": [
+  {
+   "id": "LD-0",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-0",
+    "symbols": [
+     "AABQX",
+     "AAMBTX",
+     "AAP",
+     "AAPW",
+     "ABLV",
+     "ABN/USD",
+     "ACA/USD",
+     "ACCO",
+     "ACHR",
+     "ACM",
+     "ACN",
+     "ACT",
+     "ACU",
+     "ACXP",
+     "ADAMH",
+     "ADAMN",
+     "ADP",
+     "ADTGFX",
+     "AFN/USD",
+     "AGFY",
+     "AGMH",
+     "AGYS",
+     "AIB",
+     "AIBZ",
+     "AIR",
+     "AIRG",
+     "AIT",
+     "ALFYX",
+     "ALGS",
+     "ALLR",
+     "ALP",
+     "ALPINE/USD",
+     "AMBQ",
+     "AMDD",
+     "ANGI",
+     "ANSS",
+     "AORT",
+     "AOSL",
+     "APAC",
+     "APHG",
+     "APIS/USD",
+     "APMD",
+     "APRP",
+     "APXT",
+     "ARANX",
+     "ARGHX",
+     "ARKO",
+     "ARKY",
+     "AROW",
+     "ARQ"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-1",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-1",
+    "symbols": [
+     "ARRY",
+     "ASTH",
+     "ATEC",
+     "ATEN",
+     "ATI",
+     "ATLX",
+     "ATOM/USD",
+     "AUC",
+     "AUD/EUR",
+     "AUDIO/USD",
+     "AUXX",
+     "AVAN",
+     "AVGU",
+     "AVNT",
+     "AVO",
+     "AVXL",
+     "AVY",
+     "AVZO",
+     "AXNX",
+     "AZI",
+     "AZTA",
+     "BABW",
+     "BAER",
+     "BANC-F",
+     "BAOS",
+     "BAVA",
+     "BBDC",
+     "BCAB",
+     "BCHT",
+     "BCIC",
+     "BCSS",
+     "BDMD",
+     "BEAT",
+     "BEZ/USD",
+     "BFC",
+     "BFH",
+     "BFLB",
+     "BFRI",
+     "BHAV",
+     "BHAVR",
+     "BHE",
+     "BHRB",
+     "BID",
+     "BIIB",
+     "BITCAR/USD",
+     "BIVI",
+     "BIYA",
+     "BKMI",
+     "BKTI",
+     "BLAC"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-2",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-2",
+    "symbols": [
+     "BLC/USD",
+     "BLDR",
+     "BLES",
+     "BLIN",
+     "BLZE/USD",
+     "BMM",
+     "BNDP",
+     "BNGE",
+     "BOAT",
+     "BOTJ",
+     "BOW",
+     "BPC/USD",
+     "BPL/USD",
+     "BR",
+     "BRD/USD",
+     "BRKU",
+     "BRNY",
+     "BRO/USD",
+     "BRTM",
+     "BSIN",
+     "BSN/USD",
+     "BSX",
+     "BTBT",
+     "BTC/USD",
+     "BTC2X/USD",
+     "BTCB/USD",
+     "BTCT",
+     "BTDR",
+     "BTE",
+     "BTGD",
+     "BTMA/USD",
+     "BTS/USD",
+     "BUCKS/USD",
+     "BWXT",
+     "BZAI",
+     "BZFD",
+     "CAD/EUR",
+     "CAD/GBP",
+     "CAD/JPY",
+     "CAD/USD",
+     "CAII",
+     "CALC",
+     "CAPEX",
+     "CAPT",
+     "CARE",
+     "CARR",
+     "CBAT",
+     "CBFV",
+     "CBIO",
+     "CBLL"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-3",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-3",
+    "symbols": [
+     "CBNK",
+     "CBT",
+     "CBU",
+     "CCNC",
+     "CCNE",
+     "CDLX",
+     "CETU",
+     "CF/USD",
+     "CFC/USD",
+     "CFD/USD",
+     "CHAR",
+     "CHC/USD",
+     "CHE",
+     "CHGG",
+     "CHRD",
+     "CHRW",
+     "CIVB",
+     "CJJD",
+     "CLBK",
+     "CLF",
+     "CLIR",
+     "CLMT",
+     "CLOAK/USD",
+     "CLSN",
+     "CLWT",
+     "CM",
+     "CMND",
+     "CMPO",
+     "CMTA/USD",
+     "CNI",
+     "CNTB",
+     "CNTQ",
+     "CNVCF",
+     "CNXU",
+     "CNY/CNH",
+     "COHQ",
+     "COO",
+     "CORE/USD",
+     "COSO",
+     "COV/USD",
+     "CPB",
+     "CPRI",
+     "CPSH",
+     "CPSL",
+     "CRAN",
+     "CRNT",
+     "CRS",
+     "CRSR",
+     "CRVL",
+     "CSWI"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-4",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-4",
+    "symbols": [
+     "CTEV",
+     "CTM",
+     "CTOR",
+     "CTRI",
+     "CTRM",
+     "CTSH",
+     "CUBI",
+     "CVCO",
+     "CVKD",
+     "CVR",
+     "CVS",
+     "CWCO",
+     "CXT/USD",
+     "CXW",
+     "CYBN",
+     "CYCC",
+     "CZNC",
+     "DAKT",
+     "DASH/USD",
+     "DB",
+     "DBIX/USD",
+     "DCRE/USD",
+     "DDNQ",
+     "DDX",
+     "DFH",
+     "DFIN",
+     "DGAP",
+     "DGX",
+     "DHI",
+     "DICE",
+     "DLN",
+     "DLO",
+     "DMAC",
+     "DMT/USD",
+     "DNSPX",
+     "DNT/USD",
+     "DOMH",
+     "DPZ",
+     "DRS/USD",
+     "DSWL",
+     "DSX.WT",
+     "DTSQ",
+     "DTSQR",
+     "DTST",
+     "DUKH",
+     "DVD",
+     "DWSH",
+     "DWTNX",
+     "EAEAX",
+     "EBET/USD"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-5",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-5",
+    "symbols": [
+     "EBF",
+     "EBND",
+     "EBS",
+     "ECTE/USD",
+     "EDBL",
+     "EDGF",
+     "EDUC",
+     "EER/USD",
+     "EFXT",
+     "EGHA",
+     "EHC",
+     "EL",
+     "ELBM",
+     "ELITE/USD",
+     "ELMD",
+     "ELOG",
+     "EMQQ",
+     "ENGN",
+     "ENSG",
+     "ENT/USD",
+     "EONR",
+     "ETC/USD",
+     "ETOR",
+     "ETS",
+     "ETT/USD",
+     "EU",
+     "EUR/CAD",
+     "EUR/GEL",
+     "EUR/NZD",
+     "EUSD/USD",
+     "EVIL/USD",
+     "EWAV",
+     "EXMR/USD",
+     "F",
+     "FAFZZX",
+     "FAIR/USD",
+     "FANG",
+     "FAPIX",
+     "FAST",
+     "FATVX",
+     "FBGL",
+     "FBNC",
+     "FCBM",
+     "FCDH",
+     "FCKTX",
+     "FDFQX",
+     "FDKSX",
+     "FDXF",
+     "FE",
+     "FEBU"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-6",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-6",
+    "symbols": [
+     "FEIG",
+     "FFAFEX",
+     "FFARX",
+     "FFF",
+     "FGC",
+     "FHFDX",
+     "FHMEX",
+     "FHREX",
+     "FIAIYX",
+     "FIP",
+     "FIRO/USD",
+     "FIRY",
+     "FITWX",
+     "FJAMX",
+     "FJATX",
+     "FJAYX",
+     "FLAX/USD",
+     "FLGT",
+     "FLRHX",
+     "FN",
+     "FOHMXX",
+     "FORM",
+     "FPAA",
+     "FPKWQX",
+     "FRBZX",
+     "FRHC",
+     "FRO",
+     "FSI",
+     "FSM",
+     "FSNKX",
+     "FSWGX",
+     "FSZHX",
+     "FTMTX",
+     "FUCK/USD",
+     "FUSB",
+     "FVCB",
+     "FYSINX",
+     "GALT",
+     "GBL",
+     "GBP/AUD",
+     "GBP/CHF",
+     "GDOT",
+     "GDXU",
+     "GEL/RUB",
+     "GFAI",
+     "GFL",
+     "GGRYX",
+     "GHRS",
+     "GIP/USD",
+     "GISC"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-7",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-7",
+    "symbols": [
+     "GLNG",
+     "GLXY",
+     "GMED",
+     "GMRS",
+     "GNT/USD",
+     "GOAI",
+     "GOGO",
+     "GOLF/USD",
+     "GORO",
+     "GPAT",
+     "GPRK",
+     "GRAL",
+     "GRBK",
+     "GRSD",
+     "GRVI",
+     "GSEP",
+     "GTEK",
+     "GTERR",
+     "GUAC",
+     "GURE",
+     "GUSE",
+     "HAS",
+     "HCAT",
+     "HCIC",
+     "HCMKX",
+     "HER/USD",
+     "HGBL",
+     "HIT",
+     "HKN/USD",
+     "HLLY",
+     "HLMN",
+     "HLT",
+     "HLXC",
+     "HNGE",
+     "HOOD",
+     "HPE-C",
+     "HSCS",
+     "HSIC",
+     "HTO",
+     "HTUS",
+     "HUBS",
+     "HUC/USD",
+     "HUCK",
+     "HUF/EUR",
+     "HUF/USD",
+     "HXHX",
+     "HXL",
+     "HY",
+     "HYNE",
+     "IAC"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-8",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-8",
+    "symbols": [
+     "IART",
+     "IBCP",
+     "IBDU",
+     "ICCC",
+     "ICMB",
+     "ICON/USD",
+     "ICP/USD",
+     "ICU",
+     "IDCC",
+     "IDYA",
+     "IFRX",
+     "IFT/USD",
+     "IGACR",
+     "IGT",
+     "ILS/PEN",
+     "ILS/UAH",
+     "ILS/UYU",
+     "ILV/USD",
+     "IMUX",
+     "INHD",
+     "INLX",
+     "INNV",
+     "INTG",
+     "INTS",
+     "INUV",
+     "INVO",
+     "INXT/USD",
+     "IPA",
+     "IQST",
+     "IRR/USD",
+     "IRWD",
+     "ISRG",
+     "IT",
+     "ITIC",
+     "ITOC",
+     "ITRG",
+     "ITRI",
+     "IUS",
+     "IVC",
+     "IVCP",
+     "IVVB",
+     "IVY/USD",
+     "IZEA",
+     "JALAX",
+     "JANT",
+     "JANZ",
+     "JAZZ",
+     "JBI",
+     "JBLU",
+     "JCSE"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-9",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-9",
+    "symbols": [
+     "JJSF",
+     "JLBKX",
+     "JNJ",
+     "JOBY",
+     "JOD/EUR",
+     "JPTLX",
+     "JPY/CAD",
+     "JPY/EUR",
+     "JPY/TRY",
+     "JPY/USD",
+     "JULGX",
+     "JULU",
+     "KAR",
+     "KEEP/USD",
+     "KEY.PR.L",
+     "KITT",
+     "KLRA",
+     "KNDI",
+     "KNOP",
+     "KNSA",
+     "KNSL",
+     "KNX",
+     "KRANF",
+     "KRNT",
+     "KRUS",
+     "KRYP",
+     "KSCP",
+     "KWD/MYR",
+     "KWD/SGD",
+     "KYIV",
+     "KYMR",
+     "LAB",
+     "LAES",
+     "LANV",
+     "LAZIO/USD",
+     "LCP/USD",
+     "LDI",
+     "LDO/USD",
+     "LDOS",
+     "LDSF",
+     "LESL",
+     "LGN",
+     "LGV",
+     "LH",
+     "LIDR",
+     "LIGQX",
+     "LINC",
+     "LIQT",
+     "LITZ",
+     "LIWIX"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-10",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-10",
+    "symbols": [
+     "LOAR",
+     "LOPE",
+     "LPC/USD",
+     "LPT/USD",
+     "LPVRX",
+     "LPWRX",
+     "LPX",
+     "LQR",
+     "LTB/USD",
+     "LTG/USD",
+     "LUCK",
+     "LVS",
+     "LYTE",
+     "MAANX",
+     "MACHX",
+     "MAGT/USD",
+     "MANA/USD",
+     "MANH",
+     "MARA",
+     "MARS/USD",
+     "MASK",
+     "MAX",
+     "MAYA",
+     "MBBA",
+     "MBBC",
+     "MBI",
+     "MBIN",
+     "MBWM",
+     "MCARX",
+     "MCGWX",
+     "MCR/USD",
+     "MDIA",
+     "MEC/USD",
+     "MED",
+     "MEI",
+     "MELI",
+     "MERC",
+     "MESA",
+     "MGN",
+     "MGRC",
+     "MI",
+     "MIGI",
+     "MKC",
+     "MLAA",
+     "MLFIX",
+     "MLLHX",
+     "MMXEX",
+     "MNST",
+     "MOJO/USD",
+     "MOV"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-11",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-11",
+    "symbols": [
+     "MOVE",
+     "MPB",
+     "MPWR",
+     "MQ",
+     "MSGM",
+     "MST/USD",
+     "MTCH",
+     "MTRN",
+     "MTUS",
+     "MTZ",
+     "MXAYX",
+     "MYPS",
+     "MYR/USD",
+     "MZYX",
+     "NBRGR",
+     "NCLO",
+     "NECB",
+     "NEE-T",
+     "NEOG",
+     "NESR",
+     "NET/USD",
+     "NEXA",
+     "NEXM",
+     "NFEB",
+     "NGNE",
+     "NI",
+     "NIC",
+     "NILE",
+     "NINE",
+     "NL",
+     "NMC/USD",
+     "NMP",
+     "NOEQ",
+     "NOG",
+     "NPAC",
+     "NPO",
+     "NSP",
+     "NTEST",
+     "NTRB",
+     "NTRP",
+     "NVAX",
+     "NVPS",
+     "NWAQX",
+     "NWAX.WT",
+     "NWN",
+     "NXTG",
+     "NXTS",
+     "NXXT",
+     "NZD/AUD",
+     "NZD/CHF"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-12",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-12",
+    "symbols": [
+     "NZD/GBP",
+     "NZD/USD",
+     "OBAI",
+     "OBITS/USD",
+     "OBK",
+     "OC",
+     "OCLTR",
+     "OGEN",
+     "OKB/USD",
+     "OKLL",
+     "OLMA",
+     "ON",
+     "ONTX",
+     "OOMA",
+     "OPm/USD",
+     "ORIC",
+     "ORMEUS/USD",
+     "OSK",
+     "OSUR",
+     "OTIS",
+     "OTTR",
+     "OWLT",
+     "OXT/USD",
+     "OYSE",
+     "PAALX",
+     "PAFUX",
+     "PAFVX",
+     "PAG",
+     "PAJEX",
+     "PAMT",
+     "PAPR",
+     "PATH",
+     "PATK",
+     "PAVM",
+     "PBAMX",
+     "PBT/USD",
+     "PCS/USD",
+     "PCYG",
+     "PDLB",
+     "PDSB",
+     "PEOPLE/USD",
+     "PETV",
+     "PEX/USD",
+     "PFF",
+     "PFG",
+     "PFGC",
+     "PFIOX",
+     "PFS",
+     "PGSS",
+     "PHO/USD"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-13",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-13",
+    "symbols": [
+     "PHP/USD",
+     "PICS",
+     "PING/USD",
+     "PKB/USD",
+     "PKOH",
+     "PLNC/USD",
+     "PLTK",
+     "PLTY",
+     "PLX",
+     "PMEC",
+     "PNAQ",
+     "POND/USD",
+     "POS/USD",
+     "POST/USD",
+     "POWA",
+     "PREKX",
+     "PRES/USD",
+     "PRIM",
+     "PRO/USD",
+     "PROV",
+     "PSCT",
+     "PSFE",
+     "PSQH",
+     "PTC",
+     "PTHS",
+     "PTIR",
+     "PYXS",
+     "PZLV",
+     "Pluton/USD",
+     "QADR",
+     "QBSV",
+     "QBTS",
+     "QCMD",
+     "QMLS",
+     "QQQI",
+     "QSPT",
+     "QTEX",
+     "QTTB",
+     "QUMS",
+     "QWARK/USD",
+     "QXO",
+     "RAHTX",
+     "RALSX",
+     "RANG",
+     "RAVE",
+     "RBB",
+     "RBOT",
+     "RBTC/USD",
+     "RCAT",
+     "RCRT"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-14",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-14",
+    "symbols": [
+     "RDNW",
+     "RDW",
+     "REBN",
+     "RECT",
+     "REMG",
+     "REPL",
+     "REX",
+     "RFL",
+     "RGC",
+     "RGGAX",
+     "RH",
+     "RING",
+     "RIV.PR.A",
+     "RKDA",
+     "RMCF",
+     "RMSG",
+     "RNG",
+     "RNR",
+     "ROCK",
+     "RPC",
+     "RPGL",
+     "RPID",
+     "RRC",
+     "RRX",
+     "RSGP/USD",
+     "RUSHB",
+     "RVN/USD",
+     "RZLT",
+     "SAGU",
+     "SAIA",
+     "SAMAX",
+     "SAND/USD",
+     "SANG",
+     "SBCF",
+     "SBEV",
+     "SBUX",
+     "SCHW",
+     "SCII",
+     "SCIO",
+     "SCORE/USD",
+     "SCS/USD",
+     "SDA",
+     "SDFI",
+     "SDHC",
+     "SEED",
+     "SEI/USD",
+     "SF",
+     "SFWL",
+     "SGRX",
+     "SHP/USD"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-15",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-15",
+    "symbols": [
+     "SIGI",
+     "SIHY",
+     "SKL/USD",
+     "SKR/USD",
+     "SKYQ",
+     "SLS/USD",
+     "SMTAX",
+     "SNDX",
+     "SNRG/USD",
+     "SNT/USD",
+     "SNX/USD",
+     "SOAR",
+     "SOBR",
+     "SOLM",
+     "SOLVE/USD",
+     "SPB",
+     "SPCX",
+     "SPDG",
+     "SPE.PR.C",
+     "SPWH",
+     "SPYD",
+     "SRAD",
+     "SRE",
+     "SRL",
+     "SRTS",
+     "SSTK",
+     "STETH/USD",
+     "STHO",
+     "STI",
+     "STNE",
+     "STORJ/USD",
+     "STX",
+     "STXL",
+     "STXk/USD",
+     "SUB/USD",
+     "SUPERf/USD",
+     "SWIM",
+     "SWING/USD",
+     "SWP/USD",
+     "SWYDX",
+     "SXDT/USD",
+     "SXI",
+     "SYM",
+     "SYS/USD",
+     "TAAMX",
+     "TALTX",
+     "TAYD",
+     "TCHTRX/USD",
+     "TCQPX",
+     "TDG"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-16",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-16",
+    "symbols": [
+     "TDOC",
+     "TDS",
+     "TECH",
+     "TELA",
+     "TEMT",
+     "TFX",
+     "TGLS",
+     "THAR",
+     "THB/GBP",
+     "THB/USD",
+     "THC/USD",
+     "THH",
+     "THO",
+     "THRM",
+     "TIGO",
+     "TILC",
+     "TILE",
+     "TIPA",
+     "TITRX",
+     "TIVC",
+     "TKO",
+     "TLAC",
+     "TLIH",
+     "TLM/USD",
+     "TMCR",
+     "TMTC",
+     "TONT.UN",
+     "TORO",
+     "TOYO",
+     "TPET",
+     "TPST",
+     "TRON",
+     "TRTY",
+     "TRV",
+     "TSEL",
+     "TTIFX",
+     "TWAV",
+     "TWOX",
+     "TWT/USD",
+     "TYGO",
+     "TYLD",
+     "UAH/PLN",
+     "UAHPAY/USD",
+     "UFI",
+     "UNB",
+     "UNF",
+     "UNFI",
+     "UNH",
+     "UNIC/USD",
+     "UP"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-17",
+   "description": "daily rule on 50 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-17",
+    "symbols": [
+     "UPB",
+     "USD/CAD",
+     "USD/CVE",
+     "USD/EUR",
+     "USD/LRD",
+     "USD/MNT",
+     "USD/SBD",
+     "USD/SLE",
+     "USD/STN",
+     "USD/TOP",
+     "USD/VES",
+     "USDC/USD",
+     "USIO",
+     "USM",
+     "USOI",
+     "UTMD",
+     "UVSP",
+     "VANI",
+     "VASH/USD",
+     "VBCJ",
+     "VC/USD",
+     "VCEL",
+     "VDEQX",
+     "VEL",
+     "VFF",
+     "VGNT",
+     "VII",
+     "VINE",
+     "VMI",
+     "VND/USD",
+     "VNQ",
+     "VOX",
+     "VRM/USD",
+     "VRME",
+     "VRRM",
+     "VRT",
+     "VTAK",
+     "VTIX",
+     "VTRS",
+     "VTS",
+     "VYGNX",
+     "WBTC/USD",
+     "WBX/USD",
+     "WDSSF",
+     "WEBS",
+     "WEC",
+     "WENN",
+     "WERN",
+     "WFRD",
+     "WGO"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 50
+  },
+  {
+   "id": "LD-18",
+   "description": "daily rule on 33 instruments: one alert per symbol",
+   "rule": {
+    "name": "LD-18",
+    "symbols": [
+     "WH",
+     "WNC",
+     "WOK",
+     "WPAC.UN",
+     "WSBF",
+     "WSML",
+     "WSO.B",
+     "WTIP",
+     "WVVI",
+     "WW",
+     "XAUR/USD",
+     "XAUT/USD",
+     "XBC/USD",
+     "XBTC21/USD",
+     "XCBE",
+     "XELB",
+     "XFT/USD",
+     "XHLD",
+     "XLRI",
+     "XPR/USD",
+     "XPTX/USD",
+     "XRL/USD",
+     "XRTX",
+     "XRX",
+     "XVAZ",
+     "YBIT",
+     "YEL/USD",
+     "YTRA",
+     "YUMC",
+     "ZCL/USD",
+     "ZURA",
+     "ZVRA",
+     "ZZC/USD"
+    ],
+    "condition": {
+     "all": [
+      {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      },
+      {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1day",
+         "time_period": 5
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     ]
+    }
+   },
+   "expected_count": 33
+  }
+ ]
+}
