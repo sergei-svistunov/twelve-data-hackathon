@@ -46,8 +46,8 @@ type Engine struct {
 	// direct: the store groups concurrent commits itself, so each shard
 	// commits (and encodes) its own batch and the committer is not used.
 	direct bool
-	cwg     sync.WaitGroup
-	warm    *warmer
+	cwg    sync.WaitGroup
+	warm   *warmer
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -621,7 +621,7 @@ func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
 	}
 	return alert.Alert{
 		ID: alert.NewID(), UserID: sl.user, RuleID: sl.rule.ID, Symbol: sl.symbol,
-		TriggeredAt: at, DetectedAt: det.UTC(), Values: map[string]any{"price": t.Price},
+		TriggeredAt: at, DetectedAt: det.UTC(), Stored: alert.PriceValues(t.Price),
 	}
 }
 

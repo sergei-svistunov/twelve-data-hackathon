@@ -63,3 +63,19 @@ func BenchmarkTickPath(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkAlertFor measures building an alert and the JSON of its values the
+// store writes.
+func BenchmarkAlertFor(b *testing.B) {
+	r := &rule.Rule{ID: "r1"}
+	sl := &slot{user: "u1", rule: r, symbol: "EVAL:A"}
+	t := Tick{Symbol: "EVAL:A", Price: 101.25, TS: time.Unix(baseTS, 0).UTC()}
+	var s shard
+	b.ReportAllocs()
+	for b.Loop() {
+		a := s.alertFor(sl, &t)
+		if _, err := a.ValuesJSON(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -25,11 +25,11 @@ func (c *Controller) Register(g *gin.RouterGroup) {
 const TimeLayout = "2006-01-02T15:04:05.000Z"
 
 type dto struct {
-	ID          string         `json:"alert_id"`
-	RuleID      string         `json:"rule_id"`
-	Symbol      string         `json:"symbol"`
-	TriggeredAt string         `json:"triggered_at"`
-	DetectedAt  string         `json:"detected_at"`
+	ID          string          `json:"alert_id"`
+	RuleID      string          `json:"rule_id"`
+	Symbol      string          `json:"symbol"`
+	TriggeredAt string          `json:"triggered_at"`
+	DetectedAt  string          `json:"detected_at"`
 	Values      json.RawMessage `json:"values"`
 }
 

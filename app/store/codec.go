@@ -6,9 +6,9 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strconv"
 	"sync"
 
+	"events/app/alert"
 	"events/app/market"
 	"events/app/rule"
 )
@@ -46,11 +46,14 @@ func encodeBatch(dst []byte, b *Batch) ([]byte, error) {
 	e.uint(len(b.Alerts))
 	for i := range b.Alerts {
 		a := &b.Alerts[i]
-		vals, err := appendValues(e.vals[:0], a.Values)
-		if err != nil {
-			return dst, err
+		vals := a.Stored
+		if vals == nil {
+			var err error
+			if vals, err = appendValues(e.vals[:0], a.Values); err != nil {
+				return dst, err
+			}
+			e.vals = vals
 		}
-		e.vals = vals
 		e.str(a.ID)
 		e.str(a.UserID)
 		e.str(a.RuleID)
@@ -306,7 +309,7 @@ func appendValues(dst []byte, v map[string]any) ([]byte, error) {
 		dst = append(dst, '"')
 		dst = append(dst, k...)
 		dst = append(dst, '"', ':')
-		dst = appendJSONFloat(dst, v[k].(float64))
+		dst = alert.AppendFloatJSON(dst, v[k].(float64))
 	}
 	return append(dst, '}'), nil
 }
@@ -326,23 +329,6 @@ func plainKey(k string) bool {
 		}
 	}
 	return true
-}
-
-// appendJSONFloat formats f as encoding/json does for float64.
-func appendJSONFloat(b []byte, f float64) []byte {
-	format := byte('f')
-	if a := math.Abs(f); a != 0 && (a < 1e-6 || a >= 1e21) {
-		format = 'e'
-	}
-	b = strconv.AppendFloat(b, f, format, -1, 64)
-	if format == 'e' {
-		// e-09 becomes e-9, as encoding/json writes it.
-		if n := len(b); n >= 4 && b[n-4] == 'e' && b[n-3] == '-' && b[n-2] == '0' {
-			b[n-2] = b[n-1]
-			b = b[:n-1]
-		}
-	}
-	return b
 }
 
 func (e *enc) byte(v byte) { e.b = append(e.b, v) }

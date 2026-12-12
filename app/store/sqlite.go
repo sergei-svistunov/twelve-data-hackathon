@@ -88,7 +88,7 @@ func (s *SQLite) Commit(ctx context.Context, b *Batch) error {
 		}
 		for i := range b.Alerts {
 			a := &b.Alerts[i]
-			vals, err := json.Marshal(a.Values)
+			vals, err := a.ValuesJSON()
 			if err != nil {
 				return err
 			}
