@@ -48,6 +48,11 @@ type Options struct {
 	SegmentSize int64
 	// MaxRecord bounds one record, on write and on recovery.
 	MaxRecord int
+	// Preallocate writes a new segment out as zeros before using it. Appends
+	// then overwrite allocated blocks and never change the file size, so the
+	// sync after each append has no file metadata to commit, only the data.
+	// The zeros after the last record read as the end of the log.
+	Preallocate bool
 }
 
 type Journal struct {
@@ -146,6 +151,12 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 			}
 			return replay(base+uint64(off), payload)
 		})
+		// The unused rest of a preallocated segment is zeros: the end of the
+		// log, to be kept and written into.
+		spare := last && errors.Is(bad, errTorn) && allZero(data[good:])
+		if spare {
+			bad = nil
+		}
 		if bad != nil && !errors.Is(bad, errTorn) {
 			return bad
 		}
@@ -163,7 +174,7 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 			if err != nil {
 				return err
 			}
-			if good < len(data) {
+			if good < len(data) && !spare {
 				if err := f.Truncate(int64(good)); err != nil {
 					_ = f.Close()
 					return err
@@ -188,6 +199,21 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		return j.create(0)
 	}
 	return nil
+}
+
+func allZero(b []byte) bool {
+	for len(b) >= 8 {
+		if binary.LittleEndian.Uint64(b) != 0 {
+			return false
+		}
+		b = b[8:]
+	}
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func readInto(buf []byte, path string) ([]byte, error) {
@@ -267,7 +293,8 @@ func intactAfter(data []byte, off, maxRecord int) bool {
 			}
 			q = end
 		}
-		if q == len(data) {
+		// Zeros after the run are the unused rest of a preallocated segment.
+		if q == len(data) || q > p && allZero(data[q:]) {
 			return true
 		}
 	}
@@ -275,8 +302,8 @@ func intactAfter(data []byte, off, maxRecord int) bool {
 }
 
 // frameAt returns the end of a frame whose header at p is plausible: a length
-// that fits, followed by the end of data or another plausible length. -1 if
-// not. It reads no payload, so it is cheap to try at every offset.
+// that fits, followed by the end of data, another plausible length or a zero
+// header. -1 if not. It reads no payload, so it is cheap to try at every offset.
 func frameAt(data []byte, p, maxRecord int) int {
 	plausible := func(p int) int {
 		if len(data)-p < headerSize {
@@ -289,7 +316,13 @@ func frameAt(data []byte, p, maxRecord int) int {
 		return p + headerSize + n
 	}
 	end := plausible(p)
-	if end < 0 || (end != len(data) && plausible(end) < 0) {
+	if end < 0 {
+		return -1
+	}
+	// What follows is the end of data, another frame, or the zeros of a
+	// preallocated segment.
+	zeros := len(data)-end >= headerSize && allZero(data[end:end+headerSize])
+	if end != len(data) && plausible(end) < 0 && !zeros {
 		return -1
 	}
 	return end
@@ -301,6 +334,12 @@ func (j *Journal) create(base uint64) error {
 	f, err := os.OpenFile(filepath.Join(j.dir, segName(base)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
 		return err
+	}
+	if j.opts.Preallocate {
+		if err := zeroFill(f, j.opts.SegmentSize); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	if err := syncDir(j.dir); err != nil {
 		_ = f.Close()
@@ -358,6 +397,35 @@ func (j *Journal) ReadAt(lsn uint64) ([]byte, error) {
 	return p, nil
 }
 
+// zeroFill writes n zero bytes, syncs them with the file size and leaves the
+// offset at the start.
+func zeroFill(f *os.File, n int64) error {
+	zeros := make([]byte, 1<<20)
+	for left := n; left > 0; {
+		w, err := f.Write(zeros[:min(left, int64(len(zeros)))])
+		if err != nil {
+			return err
+		}
+		left -= int64(w)
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	_, err := f.Seek(0, io.SeekStart)
+	return err
+}
+
+// datasync makes the written records durable. fdatasync skips metadata that
+// is not needed to read them back (timestamps); a changed size still is.
+func datasync(f *os.File) error {
+	for {
+		err := syscall.Fdatasync(int(f.Fd()))
+		if err != syscall.EINTR {
+			return err
+		}
+	}
+}
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -398,7 +466,7 @@ func (j *Journal) Append(records [][]byte) (lsns []uint64, sealed bool, err erro
 	if err := j.flush(); err != nil {
 		return nil, false, j.fail(err)
 	}
-	if err := j.f.Sync(); err != nil {
+	if err := datasync(j.f); err != nil {
 		return nil, false, j.fail(err)
 	}
 	return lsns, sealed, nil
@@ -420,6 +488,12 @@ func (j *Journal) flush() error {
 func (j *Journal) seal() error {
 	if err := j.flush(); err != nil {
 		return err
+	}
+	if j.opts.Preallocate {
+		// A sealed segment ends at its last record.
+		if err := j.f.Truncate(j.size); err != nil {
+			return err
+		}
 	}
 	if err := j.f.Sync(); err != nil {
 		return err
@@ -449,12 +523,28 @@ func Empty(dir string) (bool, error) {
 	}
 	for _, e := range ents {
 		if strings.HasSuffix(e.Name(), segSuffix) {
-			if info, err := e.Info(); err != nil || info.Size() > 0 {
+			if blank, err := noRecords(filepath.Join(dir, e.Name())); err != nil || !blank {
 				return false, err
 			}
 		}
 	}
 	return true, nil
+}
+
+// noRecords reports whether a segment file is empty or starts with the zeros
+// of preallocation.
+func noRecords(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	var hdr [headerSize]byte
+	n, err := io.ReadFull(f, hdr[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false, err
+	}
+	return allZero(hdr[:n]), nil
 }
 
 func (j *Journal) Close() error {

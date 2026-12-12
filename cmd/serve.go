@@ -37,6 +37,7 @@ import (
 func serveCmd() *cobra.Command {
 	var dbPath, pprofAddr, feedURL, kind, journalDir string
 	var segment int64
+	var prealloc bool
 	var l server.Listen
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -49,7 +50,7 @@ func serveCmd() *cobra.Command {
 			if l.TLSDir == "" {
 				l.TLSDir = filepath.Join(filepath.Dir(dbPath), "certs")
 			}
-			return serve(cmd.Context(), l, dbPath, pprofAddr, feedURL, store.Kind(kind), journalDir, segment)
+			return serve(cmd.Context(), l, dbPath, pprofAddr, feedURL, store.Kind(kind), journalDir, segment, prealloc)
 		},
 	}
 	cmd.Flags().StringVar(&l.Addr, "addr", ":8080", "API listen address (HTTPS with --tls-host, e.g. :443)")
@@ -62,10 +63,11 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&kind, "store", "sqlite", "where alerts and engine state live: sqlite or journal (rules are always in SQLite; switching needs an empty start)")
 	cmd.Flags().StringVar(&journalDir, "journal", "", "journal directory (default: \"journal\" next to --db)")
 	cmd.Flags().Int64Var(&segment, "segment-size", 0, "journal segment size in bytes (default 64 MiB)")
+	cmd.Flags().BoolVar(&prealloc, "journal-preallocate", false, "zero-fill each new journal segment so appends sync data only (faster commits, a pause of one segment write per segment)")
 	return cmd
 }
 
-func serve(ctx context.Context, l server.Listen, dbPath, pprofAddr, feedURL string, kind store.Kind, journalDir string, segment int64) error {
+func serve(ctx context.Context, l server.Listen, dbPath, pprofAddr, feedURL string, kind store.Kind, journalDir string, segment int64, prealloc bool) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -78,7 +80,7 @@ func serve(ctx context.Context, l server.Listen, dbPath, pprofAddr, feedURL stri
 
 	budget := twelvedata.NewBudget(590, 40)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
-	st, err := store.Open(ctx, kind, db, store.JournalOptions{Dir: journalDir, SegmentSize: segment, OnFail: func(err error) {
+	st, err := store.Open(ctx, kind, db, store.JournalOptions{Dir: journalDir, SegmentSize: segment, Preallocate: prealloc, OnFail: func(err error) {
 		// What reached the disk is unknown: stop, and recover from the journal on restart.
 		log.Error("journal write failed, exiting", "err", err)
 		os.Exit(1)

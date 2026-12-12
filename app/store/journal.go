@@ -21,6 +21,8 @@ import (
 type JournalOptions struct {
 	Dir         string
 	SegmentSize int64
+	// Preallocate zero-fills each new segment so appends sync data only.
+	Preallocate bool
 	// OnFail is called once when a write or sync fails. The journal then
 	// refuses every commit: what reached the disk is unknown, so the process
 	// should stop and recover on restart.
@@ -109,7 +111,7 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 		},
 	}
 	var replay decoder
-	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize}, func(lsn uint64, p []byte) error {
+	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize, Preallocate: opts.Preallocate}, func(lsn uint64, p []byte) error {
 		r, err := replay.decode(p, false)
 		if err != nil {
 			return fmt.Errorf("journal record at %d: %w", lsn, err)
