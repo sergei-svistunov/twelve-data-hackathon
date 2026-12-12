@@ -43,7 +43,7 @@ const group = (mode, children) => ({ type: 'group', mode, children });
 const state = {
   user: localStorage.getItem('alerts-user') || 'trader-1',
   symbols: [],
-  root: group('all', [cmp(newPrice(), 'crosses_above', newValue())]),
+  root: null,
   jsonMode: false,
   rules: [],
   alerts: [],
@@ -53,15 +53,16 @@ const state = {
   first: true,
 };
 
+// [group, label, condition]: the template picker shows them grouped.
 const TEMPLATES = [
-  ['Price crosses above a level', () => group('all', [cmp(newPrice(), 'crosses_above', newValue())])],
-  ['RSI oversold on 5min', () => group('all', [cmp(newInd('rsi', '5min'), 'lt', newValue(30))])],
-  ['Price crosses above SMA 20', () => group('all', [cmp(newPrice(), 'crosses_above', newInd('sma', '5min'))])],
-  ['Below the lower Bollinger band', () => group('all', [cmp(newPrice(), 'crosses_below', Object.assign(newInd('bbands', '1h'), { output: 'lower_band' }))])],
-  ['Golden cross on daily', () => group('all', [cmp(newInd('sma', '1day', 50), 'crosses_above', newInd('sma', '1day', 200))])],
-  ['Dip with weak momentum', () => group('all', [cmp(newPrice(), 'crosses_below', newValue()), cmp(newInd('rsi', '5min'), 'lt', newValue(40))])],
-  ['Fresh news', () => group('all', [cmp(newNews(), 'gt', newValue(0))])],
-  ['Earnings beat', () => group('all', [cmp(newField('earnings.earnings.0.surprise_prc'), 'gt', newValue(5))])],
+  ['Price', 'Price crosses above a level', () => group('all', [cmp(newPrice(), 'crosses_above', newValue())])],
+  ['Price', 'Price crosses above SMA 20', () => group('all', [cmp(newPrice(), 'crosses_above', newInd('sma', '5min'))])],
+  ['Price', 'Dip with weak momentum', () => group('all', [cmp(newPrice(), 'crosses_below', newValue()), cmp(newInd('rsi', '5min'), 'lt', newValue(40))])],
+  ['Indicators', 'RSI oversold on 5min', () => group('all', [cmp(newInd('rsi', '5min'), 'lt', newValue(30))])],
+  ['Indicators', 'Below the lower Bollinger band', () => group('all', [cmp(newPrice(), 'crosses_below', Object.assign(newInd('bbands', '1h'), { output: 'lower_band' }))])],
+  ['Daily', 'Golden cross on daily', () => group('all', [cmp(newInd('sma', '1day', 50), 'crosses_above', newInd('sma', '1day', 200))])],
+  ['News and fundamentals', 'Fresh news', () => group('all', [cmp(newNews(), 'gt', newValue(0))])],
+  ['News and fundamentals', 'Earnings beat', () => group('all', [cmp(newField('earnings.earnings.0.surprise_prc'), 'gt', newValue(5))])],
 ];
 
 function operandJSON(o, lenient) {
@@ -274,9 +275,34 @@ function renderBuilder() {
 }
 
 function renderTemplates() {
-  $('#templates').replaceChildren(
-    h('span', { class: 'tpl-label' }, 'Start from'),
-    ...TEMPLATES.map(([label, make]) => h('button', { type: 'button', class: 'tpl', onclick: () => { state.root = make(); setJsonMode(false, true); renderBuilder(); $('#form-error').classList.add('d-none'); } }, label)));
+  const groups = new Map();
+  TEMPLATES.forEach(([g, label], i) => {
+    if (!groups.has(g)) groups.set(g, h('optgroup', { label: g }));
+    groups.get(g).append(opt(String(i), label));
+  });
+  const sel = $('#template');
+  sel.replaceChildren(opt('', 'Blank condition'), ...groups.values());
+  sel.addEventListener('change', () => {
+    state.root = sel.value === '' ? blankRoot() : TEMPLATES[+sel.value][2]();
+    setJsonMode(false, true);
+    renderBuilder();
+    $('#form-error').classList.add('d-none');
+  });
+}
+
+const blankRoot = () => group('all', [cmp(newPrice(), 'crosses_above', newValue())]);
+
+function resetForm() {
+  state.root = blankRoot(); state.symbols = [];
+  $('#name').value = ''; $('#template').value = ''; $('#symbols-input').value = '';
+  $('#form-error').classList.add('d-none');
+  setJsonMode(false, true);
+  renderChips(); renderBuilder();
+}
+
+function openCompose() {
+  $('#compose').showModal();
+  $('#symbols-input').focus();
 }
 
 function setJsonMode(on, silent) {
@@ -333,7 +359,9 @@ async function createRule() {
     const r = await api('POST', '/rules', { name, symbols: state.symbols, condition });
     if (!r.ok) return fail((r.data && r.data.error) || `The engine answered ${r.status}.`);
     toast('Rule created', 'success');
-    await loadRules();
+    $('#compose').close();
+    resetForm();
+    await loadRules(r.data && r.data.rule_id);
   } catch (e) {
     fail('Cannot reach the engine. Check that it is running and try again.');
   } finally { btn.disabled = false; }
@@ -407,7 +435,9 @@ function fmtTime(iso) {
 function renderRules(flashId) {
   $('#rules-count').textContent = state.rules.length;
   if (!state.rules.length) {
-    $('#rules').replaceChildren(h('div', { class: 'empty-state' }, 'No rules yet. Pick a template above or build a condition, then create it.'));
+    $('#rules').replaceChildren(h('div', { class: 'empty-state' },
+      h('p', { class: 'mb-3' }, 'No rules yet. A rule watches symbols and fires an alert when its condition becomes true.'),
+      h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: openCompose }, 'Create a rule')));
     return;
   }
   const cards = state.rules.slice().reverse().map(ruleCard);
@@ -415,9 +445,9 @@ function renderRules(flashId) {
   if (flashId) { const c = document.getElementById('rule-' + flashId); if (c) c.classList.add('fresh'); }
 }
 
-async function loadRules() {
+async function loadRules(flashId) {
   const res = await api('GET', '/rules');
-  if (res.ok) { state.rules = res.data.rules || []; renderRules(); }
+  if (res.ok) { state.rules = res.data.rules || []; renderRules(flashId); }
 }
 
 function renderFeed(freshIds) {
@@ -504,7 +534,14 @@ function init() {
   $('#mode-json').addEventListener('change', () => setJsonMode(true));
   $('#json').addEventListener('input', () => { try { const c = JSON.parse($('#json').value); $('#sentence').replaceChildren(...sentenceNodes(c, state.symbols)); const hint = modeHint(c); $('#mode-hint').textContent = hint.text; } catch (e) { /* keep the last sentence while typing */ } });
   $('#create').addEventListener('click', createRule);
-  $('#reset').addEventListener('click', () => { state.root = group('all', [cmp(newPrice(), 'crosses_above', newValue())]); state.symbols = []; $('#name').value = ''; $('#form-error').classList.add('d-none'); setJsonMode(false, true); renderChips(); renderBuilder(); });
+  $('#reset').addEventListener('click', resetForm);
+  $('#open-new').addEventListener('click', openCompose);
+  const dlg = $('#compose');
+  dlg.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => dlg.close()));
+  // A click on the backdrop lands on the dialog element itself.
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  $('#compose-form').addEventListener('submit', e => e.preventDefault());
+  state.root = blankRoot();
   renderTemplates();
   renderChips();
   renderBuilder();
