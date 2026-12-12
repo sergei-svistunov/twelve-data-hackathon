@@ -113,6 +113,13 @@ CREATE TABLE IF NOT EXISTS candles (
 	PRIMARY KEY (symbol, interval, open_ts)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS daily_state (
+	rule_id   TEXT NOT NULL,
+	symbol    TEXT NOT NULL,
+	last_date TEXT NOT NULL,
+	PRIMARY KEY (rule_id, symbol)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS symbol_state (
 	symbol  TEXT PRIMARY KEY,
 	last_ts INTEGER NOT NULL

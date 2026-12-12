@@ -55,7 +55,7 @@ func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httpte
 		sym := q.Get("symbol")
 		rows := f.Candles[sym]
 		if rows == nil && r.URL.Path != "/earnings" {
-			fmt.Fprint(w, `{"code":400,"message":"**symbol** not found","status":"error"}`)
+			_, _ = fmt.Fprint(w, `{"code":400,"message":"**symbol** not found","status":"error"}`)
 			return
 		}
 		size, _ := strconv.Atoi(q.Get("outputsize"))
@@ -76,13 +76,13 @@ func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httpte
 				row["close"] = strconv.FormatFloat(c.Close, 'f', -1, 64)
 			case "/rsi":
 				if q.Get("time_period") != "14" || q.Get("interval") != "1day" {
-					fmt.Fprint(w, `{"code":400,"message":"unexpected rsi params","status":"error"}`)
+					_, _ = fmt.Fprint(w, `{"code":400,"message":"unexpected rsi params","status":"error"}`)
 					return
 				}
 				row["rsi"] = strconv.FormatFloat(c.RSI14, 'f', -1, 64)
 			case "/sma":
 				if q.Get("time_period") != "20" || q.Get("interval") != "1day" {
-					fmt.Fprint(w, `{"code":400,"message":"unexpected sma params","status":"error"}`)
+					_, _ = fmt.Fprint(w, `{"code":400,"message":"unexpected sma params","status":"error"}`)
 					return
 				}
 				row["sma"] = strconv.FormatFloat(c.SMA20, 'f', -1, 64)
@@ -92,10 +92,10 @@ func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httpte
 			case "/earnings":
 				doc, ok := f.Earnings[sym]
 				if !ok {
-					fmt.Fprint(w, `{"code":404,"message":"no earnings for this symbol","status":"error"}`)
+					_, _ = fmt.Fprint(w, `{"code":404,"message":"no earnings for this symbol","status":"error"}`)
 					return
 				}
-				json.NewEncoder(w).Encode(doc)
+				_ = json.NewEncoder(w).Encode(doc)
 				return
 			default:
 				w.WriteHeader(http.StatusNotFound)
@@ -103,7 +103,7 @@ func fakeAPI(t *testing.T, f fixtures, today string, hits *atomic.Int32) *httpte
 			}
 			vals = append(vals, row)
 		}
-		json.NewEncoder(w).Encode(map[string]any{"meta": map[string]any{}, "values": vals, "status": "ok"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"meta": map[string]any{}, "values": vals, "status": "ok"})
 	}))
 	t.Cleanup(srv.Close)
 	return srv

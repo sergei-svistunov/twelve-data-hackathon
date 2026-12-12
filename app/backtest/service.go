@@ -159,7 +159,7 @@ func (s *Service) symbol(ctx context.Context, r *rule.Rule, sym string, days int
 			}
 		}
 	}
-	fields, err := s.fields(ctx, r, sym)
+	fields, err := Fields(ctx, s.data, r.Fields, sym)
 	if err != nil {
 		return nil, err
 	}
@@ -172,21 +172,23 @@ func (s *Service) symbol(ctx context.Context, r *rule.Rule, sym string, days int
 	return out, nil
 }
 
-// fields resolves every field operand of the rule for one symbol. Data the provider does not have
+// Fields resolves field operands for one symbol. Data the provider does not have
 // for the symbol leaves the path unavailable, which makes every comparison with it false.
-func (s *Service) fields(ctx context.Context, r *rule.Rule, sym string) (map[string]float64, error) {
-	if len(r.Fields) == 0 {
+func Fields(ctx context.Context, data Data, fields []rule.Field, sym string) (map[string]float64, error) {
+	if len(fields) == 0 {
 		return nil, nil
 	}
-	out := make(map[string]float64, len(r.Fields))
-	for _, f := range r.Fields {
-		if _, done := out[f.Path]; done {
+	out := make(map[string]float64, len(fields))
+	missing := map[string]bool{}
+	for _, f := range fields {
+		if _, done := out[f.Path]; done || missing[f.Endpoint()] {
 			continue
 		}
-		doc, err := s.data.Fundamental(ctx, f.Endpoint(), sym)
+		doc, err := data.Fundamental(ctx, f.Endpoint(), sym)
 		if err != nil {
 			var apiErr *twelvedata.APIError
 			if errors.As(err, &apiErr) && apiErr.NotFound() {
+				missing[f.Endpoint()] = true
 				continue
 			}
 			return nil, wrapData(sym, err)
