@@ -4,9 +4,18 @@ A Go service for the Twelve Data backend hackathon: users describe market events
 
 ## Run
 
+The same flags as the live instance (journal store, fsync every 5 ms), on plain HTTP:
+
 ```bash
 cp .env.example .env        # set TD_API_KEY
-go build -o events . && ./events serve --db events.db --addr :8080
+go build -o events . && ./events serve --addr :8080 --db events.db --store journal --journal journal --journal-sync-every 5ms
+```
+
+The live instance (`deploy/deb/events.service`) runs exactly this, plus built-in HTTPS:
+
+```bash
+/usr/bin/events serve --addr :443 --http-addr :80 --tls-host <host> --tls-dir /var/lib/events/certs \
+  --db /var/lib/events/events.db --store journal --journal /var/lib/events/journal --journal-sync-every 5ms --pprof localhost:6060
 ```
 
 Flags: `--addr` (HTTP, default `:8080`), `--db` (SQLite file), `--store` (`sqlite`, the default, or `journal`; see "Storage"), `--journal`, `--segment-size`, `--journal-sync-every` and `--journal-preallocate` (see "Storage"; journal directory, default `journal/` next to `--db`, and segment size, default 64 MiB), `--pprof` (default `localhost:6060`, empty disables), `--feed` (WebSocket URL; default Twelve Data with `TD_API_KEY`, `off` disables), `--tls-host`, `--tls-dir`, `--http-addr` (built-in HTTPS, see Deploy). The API description is served at `GET /openapi.json`, with Swagger UI over it at `/swagger`.
