@@ -10,10 +10,11 @@ StateDirectory=events
 WorkingDirectory=/var/lib/events
 # Defaults; /etc/events/env (written by deploy.sh) sets TD_API_KEY, EVENTS_HOST and EVENTS_STORE.
 # Switching EVENTS_STORE between sqlite and journal needs an empty start.
-Environment=EVENTS_HOST= EVENTS_STORE=sqlite
+# EVENTS_SYNC_EVERY: journal fsync interval; 0 fsyncs before every acknowledgement (see README "Storage").
+Environment=EVENTS_HOST= EVENTS_STORE=sqlite EVENTS_SYNC_EVERY=5ms
 EnvironmentFile=-/etc/events/env
 ExecStart=/usr/bin/events serve --addr :443 --http-addr :80 --tls-host ${EVENTS_HOST} --tls-dir /var/lib/events/certs \
-	--db /var/lib/events/events.db --store ${EVENTS_STORE} --journal /var/lib/events/journal --pprof localhost:6060
+	--db /var/lib/events/events.db --store ${EVENTS_STORE} --journal /var/lib/events/journal --journal-sync-every ${EVENTS_SYNC_EVERY} --pprof localhost:6060
 # Level 3 demo: kill -9, then the engine must be back and streaming within 30 s.
 Restart=always
 RestartSec=1
