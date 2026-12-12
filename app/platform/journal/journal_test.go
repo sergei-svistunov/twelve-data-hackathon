@@ -226,3 +226,22 @@ func TestCorruptionInsideOpenSegmentRefusesToStart(t *testing.T) {
 		t.Fatalf("segment truncated to %d bytes, was %d", len(after), len(data))
 	}
 }
+
+// A corrupt length cannot be used to find the next record: the records after
+// it are still found, and recovery refuses to truncate them.
+func TestCorruptLengthInsideOpenSegmentRefusesToStart(t *testing.T) {
+	dir := t.TempDir()
+	j, _ := openAll(t, dir, Options{})
+	appendAll(t, j, "first", "second", "third", "fourth")
+	_ = j.Close()
+	seg := lastSegment(t, dir)
+	data, _ := os.ReadFile(seg)
+	data[headerSize+len("first")] ^= 0x10 // the length field of "second"
+	_ = os.WriteFile(seg, data, 0o640)
+	if _, err := Open(dir, Options{}, nil); err == nil {
+		t.Fatal("acknowledged records follow the corrupt length: must not truncate them")
+	}
+	if after, _ := os.ReadFile(seg); len(after) != len(data) {
+		t.Fatalf("segment truncated to %d bytes, was %d", len(after), len(data))
+	}
+}

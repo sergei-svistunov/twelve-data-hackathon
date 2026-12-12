@@ -239,19 +239,21 @@ func scan(data []byte, maxRecord int, fn func(off int, payload []byte) error) (g
 	return pos, nil
 }
 
-// intactAfter reports whether the frame following the bad one at off, located
-// by the bad frame's length, is intact.
+// intactAfter reports whether an intact record starts anywhere after the bad
+// one at off. The bad record's own length cannot be trusted (it may be the
+// corrupt part), so every offset is tried; a random match of crc32c is
+// negligible. Only runs when recovery finds a bad record.
 func intactAfter(data []byte, off, maxRecord int) bool {
-	if len(data)-off < headerSize {
-		return false
+	for p := off + 1; len(data)-p > headerSize; p++ {
+		n := int(binary.LittleEndian.Uint32(data[p:]))
+		if n == 0 || n > maxRecord || n > len(data)-p-headerSize {
+			continue
+		}
+		if crc32.Checksum(data[p+headerSize:p+headerSize+n], crcTable) == binary.LittleEndian.Uint32(data[p+4:]) {
+			return true
+		}
 	}
-	n := int64(binary.LittleEndian.Uint32(data[off:]))
-	next := int64(off) + headerSize + n
-	if n == 0 || next >= int64(len(data)) {
-		return false
-	}
-	good, _ := scan(data[next:], maxRecord, func(int, []byte) error { return nil })
-	return good > 0
+	return false
 }
 
 // create starts a segment at base and syncs the directory, so the new file
