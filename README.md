@@ -89,18 +89,18 @@ Two journal options trade durability and tail latency for speed. Both are off by
 - `--journal-sync-every <interval>` (the live instance runs `5ms`): a commit is acknowledged once it is written, and the writer fsyncs at this interval, on segment rollover and on shutdown. Written records are in the kernel, so `kill -9` still loses nothing and alerts stay exactly-once (kill harness, 10 kills per run). A power failure or kernel crash can lose the last interval of acknowledged commits; an alert and its state are lost together, so recovery never duplicates. Records that were never synced may reach the disk out of order, so in this mode recovery cuts the open segment at its first bad record instead of refusing to start. `0` fsyncs before every acknowledgement.
 - `--journal-preallocate`: a new segment is written out as zeros first, so appends overwrite allocated blocks and the sync has no file metadata to commit: a durable append takes 75 µs instead of 212 µs on the server's disk. Writing a 64 MiB segment pauses commits for about 180 ms once per segment.
 
-Server, `/eval/ticks`, one tick per request: with both options 8,962 req/s at one client (p50 0.10 ms), 40,099 at 16 and 47,791 at 64 (p99 3.6 ms); a 50 ms interval measured the same as 5 ms, the disk is no longer the limit.
+With `--journal-preallocate` and an fsync per commit the same test gives 4,981 requests/s at one client (p50 0.19 ms), 26,325 at 16 and 39,987 at 64. Added to a 5 ms interval it changes little (8,924 / 39,883 / 46,239) and brings the once-per-segment pause (max 177–235 ms), so the live instance runs without it. A 50 ms interval measured the same as 5 ms: the disk is no longer the limit.
 
 Switching stores is one-way and refused while the other store holds data. Both pass the same conformance test (`app/store/conformance_test.go`), the public evals including level 3, and a kill harness with 64 KB segments (many segment rollovers) and 10 kills per run.
 
 Measured on the live server (i7-7700, GOGC=100) against `/eval/ticks`, one tick per request unless noted:
 
-| Concurrent clients | `--store journal` | `--store sqlite` |
-| --- | --- | --- |
-| 1 | 2,887 requests/s, p99 0.41 ms | 1,495 requests/s |
-| 16 | 14,427 requests/s | 2,509 requests/s |
-| 64 | 29,160 requests/s, p99 3.4 ms | 2,841 requests/s, p99 64 ms |
-| 16, batches of 100 ticks | 256,000 ticks/s | 7,600 ticks/s |
+| Concurrent clients | journal, `--journal-sync-every 5ms` (the live instance) | journal, fsync per commit | `--store sqlite` |
+| --- | --- | --- | --- |
+| 1 | 8,472 requests/s, p50 0.10 ms, p99 0.43 ms | 2,888 requests/s, p50 0.33 ms, p99 0.41 ms | 1,495 requests/s |
+| 16 | 40,901 requests/s, p99 1.1 ms | 14,425 requests/s, p99 1.7 ms | 2,509 requests/s |
+| 64 | 49,212 requests/s, p99 3.5 ms | 28,944 requests/s, p99 3.3 ms | 2,841 requests/s, p99 64 ms |
+| 16, batches of 100 ticks | 331,000 ticks/s | 286,000 ticks/s | 7,600 ticks/s |
 
 The journal pays at startup and in memory instead: replay takes about 0.6 s per 100 MB of journal (about 3 s for 495 MB; SQLite starts in 0.2 s), and the state lives in RAM (RSS 253 MB after that 495 MB replay).
 
