@@ -54,6 +54,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - Live profiling: `go tool pprof -http=: http://localhost:6060/debug/pprof/profile?seconds=30` (heap: `/debug/pprof/heap`, allocs: `/debug/pprof/allocs`)
 - Escape analysis (check for heap allocations): `go build -gcflags='-m' ./internal/...`
 - Vet / format: `go vet ./...`, `gofmt -l -w .`
+- Lint (default settings, graded): `~/go/bin/golangci-lint` is built with Go 1.26 and refuses this go 1.27 module; build one with the current toolchain: `GOBIN=<dir> go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest`, then `<dir>/golangci-lint run --max-issues-per-linter=0 --max-same-issues=0 ./...`. Ignored errors are explicit: `defer func() { _ = rows.Close() }()`.
 
 ## Repository notes
 
