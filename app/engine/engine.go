@@ -7,6 +7,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -49,6 +50,11 @@ type Engine struct {
 	mu     sync.Mutex
 	closed bool
 	work   sync.WaitGroup
+
+	// sendMu guards the shard inputs: senders hold it for reading, and Stop
+	// takes it for writing before closing them, so nothing sends on a closed channel.
+	sendMu  sync.RWMutex
+	stopped bool
 
 	stats counters
 	// evalSyms counts EVAL: symbols whose state a tick created before any rule.
@@ -97,7 +103,24 @@ func (e *Engine) beginWork() bool {
 	return true
 }
 
+// ErrStopped is returned for ticks that arrive after Stop.
+var ErrStopped = errors.New("engine stopped")
+
+// open takes the read side of sendMu unless the engine is stopped; the caller
+// must call e.sendMu.RUnlock when it returns true.
+func (e *Engine) open() bool {
+	e.sendMu.RLock()
+	if e.stopped {
+		e.sendMu.RUnlock()
+		return false
+	}
+	return true
+}
+
 func (e *Engine) Stop() {
+	e.sendMu.Lock()
+	e.stopped = true
+	e.sendMu.Unlock()
 	e.mu.Lock()
 	e.closed = true
 	e.mu.Unlock()
@@ -154,6 +177,10 @@ func (e *Engine) Load(ctx context.Context, rules *rule.Repository) error {
 
 // AddRule registers a stream rule; restored carries persisted state per symbol.
 func (e *Engine) AddRule(user string, r *rule.Rule, restored map[string]rule.State) {
+	if !e.open() {
+		return
+	}
+	defer e.sendMu.RUnlock()
 	for _, sym := range r.Symbols {
 		st, ok := restored[sym]
 		if !ok {
@@ -164,6 +191,10 @@ func (e *Engine) AddRule(user string, r *rule.Rule, restored map[string]rule.Sta
 }
 
 func (e *Engine) RemoveRule(id string, symbols []string) {
+	if !e.open() {
+		return
+	}
+	defer e.sendMu.RUnlock()
 	for _, sym := range symbols {
 		e.shardOf(sym).in <- &removeSlot{ruleID: id, symbol: sym}
 	}
@@ -171,6 +202,10 @@ func (e *Engine) RemoveRule(id string, symbols []string) {
 
 // Sync waits until every shard has processed, and committed, everything sent before the call.
 func (e *Engine) Sync() {
+	if !e.open() {
+		return
+	}
+	defer e.sendMu.RUnlock()
 	done := make(chan struct{}, len(e.shards))
 	for _, s := range e.shards {
 		s.in <- barrier{done: done}
@@ -199,6 +234,10 @@ var groupPool = sync.Pool{New: func() any { return new([]*tickBatch) }}
 // returns. With wait=true it returns only after every tick has been checked
 // and its alerts are committed.
 func (e *Engine) Ingest(ticks []Tick, wait bool) error {
+	if !e.open() {
+		return ErrStopped
+	}
+	defer e.sendMu.RUnlock()
 	switch len(ticks) {
 	case 0:
 		return nil

@@ -69,7 +69,11 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 		eng.Candles = src
 	}
 	eng.Start()
-	defer eng.Stop()
+	// Cancel first: the feed worker and requests stop sending before the engine closes.
+	defer func() {
+		stop()
+		eng.Stop()
+	}()
 	go eng.LogStats(ctx, time.Minute)
 
 	if feedURL == "" {

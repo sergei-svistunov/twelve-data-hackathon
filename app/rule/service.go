@@ -52,8 +52,13 @@ func (s *Service) Delete(ctx context.Context, user, id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.repo.Delete(ctx, user, id); err != nil {
+	found, err := s.repo.Delete(ctx, user, id)
+	if err != nil {
 		return err
+	}
+	// A concurrent delete of the same rule already released its symbols.
+	if !found {
+		return ErrNotFound
 	}
 	s.rt.RuleRemoved(r)
 	return nil

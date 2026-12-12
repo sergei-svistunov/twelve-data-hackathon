@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -140,4 +141,14 @@ func TestEvalSymbolKeepsCandlesWithoutRules(t *testing.T) {
 	if got := len(alertsOf(t, db)); got != 1 {
 		t.Fatalf("sma(3) over candles closed before the rule existed is 12 > 10.5: want 1 alert, got %d", got)
 	}
+}
+
+func TestIngestAfterStopReturnsError(t *testing.T) {
+	db, e, _ := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	e.Stop()
+	if err := e.Ingest([]Tick{tick("EVAL:A", 1, 0)}, true); !errors.Is(err, ErrStopped) {
+		t.Fatalf("Ingest after Stop: %v, want ErrStopped", err)
+	}
+	e.Sync()
 }
