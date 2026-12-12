@@ -33,7 +33,7 @@ if [ '${WIPE:-}' = 1 ]; then
 	systemctl stop events 2>/dev/null || true
 	find /var/lib/events -mindepth 1 -maxdepth 1 ! -name certs -exec rm -rf {} +
 fi
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall /tmp/events.deb >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall --allow-downgrades /tmp/events.deb >/dev/null
 rm /tmp/events.deb
 sleep 2
 systemctl is-active events
