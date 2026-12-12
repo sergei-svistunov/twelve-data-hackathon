@@ -174,6 +174,12 @@ func (s *Service) remote(ctx context.Context, sym string, ind *rule.Indicator, d
 		if errors.As(err, &apiErr) && apiErr.NotFound() {
 			return nil
 		}
+		// A rule without the output of a multi-output indicator: only that
+		// indicator is unavailable, other rules on the symbol still run.
+		var outErr *twelvedata.OutputError
+		if errors.As(err, &outErr) {
+			return nil
+		}
 		return err
 	}
 	j := 0

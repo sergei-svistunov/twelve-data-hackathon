@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"events/app/platform/sqlite"
@@ -63,11 +64,30 @@ func scan(rows *sql.Rows) (Stored, error) {
 	}
 	ru, err := Build(Request{Name: name, Symbols: symbols, Condition: json.RawMessage(cond)})
 	if err != nil {
-		return s, err
+		return s, &staleError{id: id, err: err}
 	}
 	ru.ID, ru.CreatedAt = id, time.Unix(0, created).UTC()
 	s.Rule = ru
 	return s, nil
+}
+
+// staleError marks a stored rule that no longer passes validation (it was
+// saved by an older, laxer version). Lists skip it so one row cannot stop the
+// service from starting; Get still reports it.
+type staleError struct {
+	id  string
+	err error
+}
+
+func (e *staleError) Error() string { return "stored rule " + e.id + ": " + e.err.Error() }
+
+func skipStale(err error) bool {
+	var st *staleError
+	if errors.As(err, &st) {
+		slog.Warn("skipping stored rule that no longer validates", "rule_id", st.id, "err", st.err)
+		return true
+	}
+	return false
 }
 
 const selectRules = `SELECT id, user_id, name, symbols, condition, created_at FROM rules`
@@ -81,6 +101,9 @@ func (r *Repository) ListByUser(ctx context.Context, user string) ([]*Rule, erro
 	out := []*Rule{}
 	for rows.Next() {
 		s, err := scan(rows)
+		if skipStale(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -111,6 +134,9 @@ func (r *Repository) All(ctx context.Context) ([]Stored, error) {
 	var out []Stored
 	for rows.Next() {
 		s, err := scan(rows)
+		if skipStale(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

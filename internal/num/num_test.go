@@ -43,8 +43,9 @@ func TestParseFloat(t *testing.T) {
 func checkFloat(t *testing.T, s string) {
 	want, err := strconv.ParseFloat(s, 64)
 	got, ok := ParseFloat([]byte(s))
-	if ok != (err == nil) {
-		t.Fatalf("ParseFloat(%q) ok=%v, strconv err=%v", s, ok, err)
+	finite := err == nil && !math.IsNaN(want) && !math.IsInf(want, 0)
+	if ok != finite {
+		t.Fatalf("ParseFloat(%q) ok=%v, strconv %v err=%v (NaN and Inf must be rejected)", s, ok, want, err)
 	}
 	if ok && math.Float64bits(got) != math.Float64bits(want) {
 		t.Fatalf("ParseFloat(%q) = %v (%x), strconv %v (%x)", s, got, math.Float64bits(got), want, math.Float64bits(want))

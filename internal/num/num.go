@@ -1,6 +1,7 @@
 package num
 
 import (
+	"math"
 	"strconv"
 	"unsafe"
 )
@@ -77,5 +78,6 @@ func ParseFloat(b []byte) (float64, bool) {
 
 func slow(b []byte) (float64, bool) {
 	f, err := strconv.ParseFloat(unsafe.String(unsafe.SliceData(b), len(b)), 64)
-	return f, err == nil
+	// NaN and Inf are not prices: one would poison candles and indicators.
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }

@@ -5,6 +5,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -28,6 +29,12 @@ type Service struct {
 	mu   sync.Mutex
 	last map[string]time.Time
 }
+
+const (
+	maxSymbolBytes = 64
+	// maxSymbols bounds the ordering state of this public endpoint.
+	maxSymbols = 100_000
+)
 
 func NewService(eng *engine.Engine, db *sqlite.DB) *Service {
 	return &Service{eng: eng, db: db, last: map[string]time.Time{}}
@@ -67,6 +74,8 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 		switch {
 		case !strings.HasPrefix(t.Symbol, Prefix) || len(t.Symbol) == len(Prefix):
 			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: symbol %q must start with %q followed by a name", i, t.Symbol, Prefix)}
+		case len(t.Symbol) > maxSymbolBytes:
+			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: symbol is longer than %d bytes", i, maxSymbolBytes)}
 		case t.Price == nil || math.IsNaN(*t.Price) || math.IsInf(*t.Price, 0):
 			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: price is required and must be a finite number", i)}
 		}
@@ -83,7 +92,10 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 	for i, t := range ticks {
 		p, ok := prev[t.Symbol]
 		if !ok {
-			p = s.last[t.Symbol]
+			var known bool
+			if p, known = s.last[t.Symbol]; !known && len(s.last)+len(prev) >= maxSymbols {
+				return 0, &BadRequest{fmt.Sprintf("ticks[%d]: too many EVAL symbols (at most %d); reuse symbol names", i, maxSymbols)}
+			}
 		}
 		if t.TS.Before(p) {
 			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: %s timestamp %s is before the previous tick", i, t.Symbol, t.TS.Format(alertLayout))}
@@ -91,8 +103,16 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 		prev[t.Symbol] = t.TS
 	}
 	// The engine stores each symbol's last timestamp in the same transaction
-	// as the alerts, so the ordering check survives a crash at any point.
-	if err := s.eng.Ingest(ticks, true); err != nil {
+	// as the alerts, so the ordering check survives a crash at any point. The
+	// in-memory check advances even if the commit failed: the engine has
+	// applied the ticks, and a retried batch must not be evaluated twice.
+	err := s.eng.Ingest(ticks, true)
+	if !errors.Is(err, engine.ErrStopped) {
+		for sym, ts := range prev {
+			s.last[sym] = ts
+		}
+	}
+	if err != nil {
 		return 0, err
 	}
 	for sym, ts := range prev {

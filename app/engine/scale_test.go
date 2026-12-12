@@ -152,3 +152,27 @@ func TestIngestAfterStopReturnsError(t *testing.T) {
 	}
 	e.Sync()
 }
+
+func TestStaleStoredRuleIsSkippedOnLoad(t *testing.T) {
+	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	good := mustRule(t, repo, "good", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`)
+	stale := *good
+	stale.ID = "stale"
+	stale.Condition = []byte(`{"left":{"indicator":{"name":"sma","interval":"1day","outputsize":5}},"op":"gt","right":{"value":1}}`)
+	if err := repo.Insert(context.Background(), "u1", &stale); err != nil {
+		t.Fatal(err)
+	}
+	all, err := repo.All(context.Background())
+	if err != nil {
+		t.Fatal("one stale row must not fail the whole load:", err)
+	}
+	if len(all) != 1 || all[0].Rule.ID != "good" {
+		t.Fatalf("loaded %d rules, want only the valid one", len(all))
+	}
+	list, err := repo.ListByUser(context.Background(), "u1")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListByUser: %d rules, err %v", len(list), err)
+	}
+}
