@@ -47,6 +47,10 @@ func (c *cache) do(ctx context.Context, key string, ttl time.Duration, fn func()
 	}
 	if len(c.m) >= maxCacheEntries {
 		c.sweep(now)
+		if len(c.m) >= maxCacheEntries && !c.evictOldest() {
+			c.mu.Unlock()
+			return fn()
+		}
 	}
 	e := &entry{done: make(chan struct{})}
 	c.m[key] = e
@@ -75,4 +79,24 @@ func (c *cache) sweep(now time.Time) {
 		default:
 		}
 	}
+}
+
+// evictOldest drops the finished entry that expires first; it reports false when every entry is still in flight.
+func (c *cache) evictOldest() bool {
+	var oldest string
+	var exp time.Time
+	found := false
+	for k, e := range c.m {
+		select {
+		case <-e.done:
+			if !found || e.exp.Before(exp) {
+				oldest, exp, found = k, e.exp, true
+			}
+		default:
+		}
+	}
+	if found {
+		delete(c.m, oldest)
+	}
+	return found
 }

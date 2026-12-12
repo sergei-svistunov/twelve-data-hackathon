@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -213,5 +214,21 @@ func TestTokenBucketPaces(t *testing.T) {
 	_ = slow.Wait(context.Background())
 	if err := slow.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCacheNeverExceedsCap(t *testing.T) {
+	var c cache
+	for i := 0; i < maxCacheEntries+500; i++ {
+		key := "k" + strconv.Itoa(i)
+		if _, err := c.do(context.Background(), key, time.Hour, func() (any, error) { return i, nil }); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.m) > maxCacheEntries {
+			t.Fatalf("cache holds %d entries, cap %d", len(c.m), maxCacheEntries)
+		}
+	}
+	if v, _ := c.do(context.Background(), "k"+strconv.Itoa(maxCacheEntries+499), time.Hour, func() (any, error) { return -1, nil }); v != maxCacheEntries+499 {
+		t.Fatalf("newest entry was not kept: %v", v)
 	}
 }

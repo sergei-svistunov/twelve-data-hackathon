@@ -88,7 +88,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-const maxBody = 64 << 20
+const maxBody = 16 << 20
 
 var apikeyParam = regexp.MustCompile(`(?i)(api_?key=)[^&\s"']*`)
 
