@@ -120,7 +120,8 @@
       "Indicator": {
         "type": "object",
         "required": ["name", "interval"],
-        "additionalProperties": {"type": "number"},
+        "additionalProperties": {"oneOf": [{"type": "number"}, {"type": "string"}]},
+        "description": "Other keys are the indicator's API parameters. On daily rules they are passed to Twelve Data as given (numbers as JSON numbers, strings such as series_type or ma_type as strings). On intraday intervals only the parameters the engine computes are accepted: time_period (sma, ema, rsi, roc), time_period and sd (bbands), fast_period, slow_period and signal_period (macd); series_type may only be close. Anything else is a 400 rather than silently ignored.",
         "properties": {
           "name": {"type": "string", "example": "rsi", "description": "Any Twelve Data indicator on daily rules. Stream rules support sma, ema, rsi, macd, bbands, roc."},
           "interval": {"type": "string", "enum": ["1min", "5min", "15min", "30min", "45min", "1h", "2h", "4h", "1day", "1week", "1month"], "description": "Intraday intervals make a stream rule, 1day or longer a daily rule."},

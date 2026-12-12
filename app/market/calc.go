@@ -30,7 +30,9 @@ func (p Params) period(name string, def int) (int, error) {
 }
 
 type spec struct {
-	build func(p Params) (Calculator, error)
+	// params are the parameter names the calculator reads.
+	params []string
+	build  func(p Params) (Calculator, error)
 	// span is the number of closes after which seeding effects have died out.
 	span func(p Params) int
 }
@@ -38,12 +40,12 @@ type spec struct {
 // registry maps indicator names to constructors. Adding an indicator is one
 // Calculator type plus one entry here.
 var registry = map[string]spec{
-	"sma":    {newSMA, timePeriod(9)},
-	"ema":    {newEMA, timePeriod(9)},
-	"rsi":    {newRSI, timePeriod(14)},
-	"roc":    {newROC, timePeriod(9)},
-	"bbands": {newBBands, timePeriod(20)},
-	"macd":   {newMACD, macdSpan},
+	"sma":    {[]string{"time_period"}, newSMA, timePeriod(9)},
+	"ema":    {[]string{"time_period"}, newEMA, timePeriod(9)},
+	"rsi":    {[]string{"time_period"}, newRSI, timePeriod(14)},
+	"roc":    {[]string{"time_period"}, newROC, timePeriod(9)},
+	"bbands": {[]string{"time_period", "sd"}, newBBands, timePeriod(20)},
+	"macd":   {[]string{"fast_period", "slow_period", "signal_period"}, newMACD, macdSpan},
 }
 
 func timePeriod(def int) func(Params) int {
@@ -62,6 +64,9 @@ func Supported() []string {
 	sort.Strings(names)
 	return names
 }
+
+// ParamNames lists the parameters the named calculator reads, nil if unsupported.
+func ParamNames(name string) []string { return registry[name].params }
 
 // New builds a calculator for the indicator name.
 func New(name string, p Params) (Calculator, error) {

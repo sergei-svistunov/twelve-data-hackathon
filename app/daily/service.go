@@ -50,16 +50,11 @@ func NewService(data backtest.Data, now func() time.Time) *Service {
 	return &Service{data: data, now: now}
 }
 
-// localParams are the price indicators computed from the daily closes instead of an extra API call per
-// indicator; they match the API (TA-Lib formulas over a long enough history) to within 0.0005% on daily candles.
-var localParams = map[string][]string{
-	"sma": {"time_period"}, "ema": {"time_period"}, "rsi": {"time_period"}, "roc": {"time_period"},
-	"bbands": {"time_period", "sd"}, "macd": {"fast_period", "slow_period", "signal_period"},
-}
-
+// local reports whether the indicator is computed from the daily closes instead of an extra API call: the
+// engine's calculators match the API (TA-Lib formulas over a long enough history) to within 0.0005% on daily candles.
 func local(ind *rule.Indicator) bool {
-	allowed, ok := localParams[ind.Name]
-	if !ok || ind.Interval != dailyInterval {
+	allowed := market.ParamNames(ind.Name)
+	if allowed == nil || ind.Interval != dailyInterval || len(ind.Text) > 0 {
 		return false
 	}
 	for k := range ind.Params {
@@ -172,7 +167,7 @@ func computeLocal(ind *rule.Indicator, closed []twelvedata.Candle, from int, day
 // remote takes indicator values from the API. A daily indicator matches candles by date; a weekly or
 // monthly one gives each day the value of the latest period that started on or before it.
 func (s *Service) remote(ctx context.Context, sym string, ind *rule.Indicator, days []backtest.Day) error {
-	spec := twelvedata.IndicatorSpec{Name: ind.Name, Interval: ind.Interval, Output: ind.Output, Params: ind.Params}
+	spec := twelvedata.IndicatorSpec{Name: ind.Name, Interval: ind.Interval, Output: ind.Output, Params: ind.Params, Text: ind.Text}
 	points, err := s.data.Indicator(ctx, sym, spec, sizeFor(len(days)))
 	if err != nil {
 		var apiErr *twelvedata.APIError

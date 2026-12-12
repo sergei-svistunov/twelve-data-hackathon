@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +18,9 @@ type Indicator struct {
 	Interval string
 	Output   string
 	Params   map[string]float64
-	Key      string
+	// Text holds string parameters such as ma_type, passed to the API as given.
+	Text map[string]string
+	Key  string
 }
 
 func (i *Indicator) Eval(env Env) (float64, bool) { return env.Indicator(i) }
@@ -140,20 +143,34 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 			}
 		default:
 			var f float64
-			if err := json.Unmarshal(v, &f); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-				var s string
-				if json.Unmarshal(v, &s) != nil || s == "" {
-					return nil, fmt.Errorf("%s.%s: must be a number", path, k)
-				}
+			if err := json.Unmarshal(v, &f); err == nil {
+				ind.Params[k] = f
 				continue
 			}
-			ind.Params[k] = f
+			var s string
+			if json.Unmarshal(v, &s) != nil || s == "" {
+				return nil, fmt.Errorf("%s.%s: must be a number or a non-empty string", path, k)
+			}
+			if _, err := strconv.ParseFloat(s, 64); err == nil {
+				return nil, fmt.Errorf("%s.%s: must be a JSON number: %s, not %q", path, k, s, s)
+			}
+			// close is the API default and the only series the stream builds.
+			if k == "series_type" && strings.EqualFold(s, "close") {
+				continue
+			}
+			if ind.Text == nil {
+				ind.Text = map[string]string{}
+			}
+			ind.Text[k] = s
 		}
 	}
 	if p, ok := ind.Params["time_period"]; ok && (p < 1 || p != math.Trunc(p) || p > 5000) {
 		return nil, fmt.Errorf("%s.time_period: must be an integer between 1 and 5000", path)
 	}
 	if StreamIndicators[ind.Name] && !ind.Daily() {
+		if err := streamParams(ind, path); err != nil {
+			return nil, err
+		}
 		if _, err := market.New(ind.Name, market.Params(ind.Params)); err != nil {
 			return nil, fmt.Errorf("%s.%v", path, err)
 		}
@@ -192,5 +209,34 @@ func indicatorKey(i *Indicator) string {
 		b.WriteByte('=')
 		b.WriteString(strconv.FormatFloat(i.Params[k], 'g', -1, 64))
 	}
+	keys = keys[:0]
+	for k := range i.Text {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.WriteByte('|')
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(strconv.Quote(i.Text[k]))
+	}
 	return b.String()
+}
+
+// streamParams rejects parameters the engine's own calculators would ignore,
+// so a stream rule never silently runs on other settings than requested.
+func streamParams(ind *Indicator, path string) error {
+	names := market.ParamNames(ind.Name)
+	for k := range ind.Params {
+		if !slices.Contains(names, k) {
+			return fmt.Errorf("%s.%s: %s on intraday intervals takes only %s", path, k, ind.Name, strings.Join(names, ", "))
+		}
+	}
+	for k, v := range ind.Text {
+		if k == "series_type" {
+			return fmt.Errorf("%s.series_type: intraday indicators are computed on close; %q is available on 1day", path, v)
+		}
+		return fmt.Errorf("%s.%s: %s on intraday intervals takes only %s", path, k, ind.Name, strings.Join(names, ", "))
+	}
+	return nil
 }

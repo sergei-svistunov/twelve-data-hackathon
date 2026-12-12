@@ -28,6 +28,7 @@ type IndicatorSpec struct {
 	Interval string
 	Output   string
 	Params   map[string]float64
+	Text     map[string]string
 }
 
 // TimeSeries returns the latest outputsize candles, oldest first. The result is shared with the cache: do not modify it.
@@ -79,6 +80,9 @@ func (c *Client) Indicator(ctx context.Context, symbol string, spec IndicatorSpe
 	q := url.Values{"symbol": {symbol}, "interval": {spec.Interval}, "outputsize": {strconv.Itoa(outputsize)}}
 	for k, v := range spec.Params {
 		q.Set(k, strconv.FormatFloat(v, 'f', -1, 64))
+	}
+	for k, v := range spec.Text {
+		q.Set(k, v)
 	}
 	key := "ind|" + spec.Name + "|" + symbol + "|" + spec.Output + "|" + q.Encode() + "|" + c.day()
 	v, err := c.cache.do(ctx, key, c.ttl, func() (any, error) {

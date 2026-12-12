@@ -163,3 +163,36 @@ func TestSymbolsAreUpperCasedExceptEval(t *testing.T) {
 		t.Fatalf("symbols %q, want %q", r.Symbols, want)
 	}
 }
+
+func TestIndicatorParams(t *testing.T) {
+	rule := func(ind string) string {
+		return `{"symbols":["AAPL"],"condition":{"left":{"indicator":` + ind + `},"op":"gt","right":{"value":1}}}`
+	}
+	bad := map[string]string{
+		`{"name":"rsi","interval":"5min","period":7}`:           "period: rsi on intraday intervals takes only time_period",
+		`{"name":"sma","interval":"1min","series_type":"high"}`: "series_type: intraday indicators are computed on close",
+		`{"name":"sma","interval":"1day","time_period":"20"}`:   `time_period: must be a JSON number: 20, not "20"`,
+		`{"name":"ema","interval":"5min","ma_type":"SMA"}`:      "ma_type: ema on intraday intervals takes only time_period",
+		`{"name":"sma","interval":"1day","time_period":[1]}`:    "time_period: must be a number or a non-empty string",
+	}
+	for ind, want := range bad {
+		_, err := Parse([]byte(rule(ind)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want it to contain %q", ind, err, want)
+		}
+	}
+	r, err := Parse([]byte(rule(`{"name":"sma","interval":"1day","time_period":20,"series_type":"high"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ind := r.Indicators[0]; ind.Text["series_type"] != "high" || !strings.Contains(ind.Key, `series_type="high"`) {
+		t.Fatalf("daily string params must reach the API and the key: %+v", ind)
+	}
+	r, err = Parse([]byte(rule(`{"name":"sma","interval":"1min","time_period":20,"series_type":"close"}`)))
+	if err != nil {
+		t.Fatal("series_type close is the default and fine on the stream:", err)
+	}
+	if len(r.Indicators[0].Text) != 0 {
+		t.Fatalf("series_type close must not change the indicator key: %+v", r.Indicators[0])
+	}
+}

@@ -151,7 +151,7 @@ func (s *Service) symbol(ctx context.Context, r *rule.Rule, sym string, days int
 		byDate[d] = i
 	}
 	for _, ind := range r.Indicators {
-		spec := twelvedata.IndicatorSpec{Name: ind.Name, Interval: ind.Interval, Output: ind.Output, Params: ind.Params}
+		spec := twelvedata.IndicatorSpec{Name: ind.Name, Interval: ind.Interval, Output: ind.Output, Params: ind.Params, Text: ind.Text}
 		points, err := s.data.Indicator(ctx, sym, spec, size)
 		if err != nil {
 			return nil, wrapData(sym, err)
