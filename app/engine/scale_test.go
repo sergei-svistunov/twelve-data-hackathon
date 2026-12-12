@@ -55,7 +55,7 @@ func TestThresholdRefiresAfterRestart(t *testing.T) {
 	db, e, repo = open(t, path)
 	defer func() { _ = db.Close() }()
 	defer e.Stop()
-	if err := e.Load(context.Background(), repo); err != nil {
+	if err := load(e, db, repo); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Ingest([]Tick{tick("EVAL:A", 12, 2)}, true); err != nil {

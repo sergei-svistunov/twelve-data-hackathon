@@ -246,7 +246,7 @@ func TestRestartKeepsCandlesAndIndicators(t *testing.T) {
 			_ = db.Close()
 			before := len(alertsOfPath(t, path))
 			db, e, repo = open(t, path)
-			if err := e.Load(context.Background(), repo); err != nil {
+			if err := load(e, db, repo); err != nil {
 				t.Fatal(err)
 			}
 			if after := len(alertsOfDB(t, db)); after != before {

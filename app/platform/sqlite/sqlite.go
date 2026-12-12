@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -22,7 +23,14 @@ type Querier interface {
 type DB struct {
 	W *sql.DB
 	R *sql.DB
+	// ckpt checkpoints the WAL off the writer: an auto-checkpoint runs inside
+	// a commit and held the writer for 50-250 ms.
+	ckpt *sql.DB
+	stop chan struct{}
+	done chan struct{}
 }
+
+const checkpointEvery = 500 * time.Millisecond
 
 func Open(path string) (*DB, error) {
 	q := url.Values{}
@@ -30,7 +38,10 @@ func Open(path string) (*DB, error) {
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	dsn := "file:" + path + "?" + q.Encode()
-	w, err := sql.Open("sqlite", dsn)
+	// Auto-checkpoint stays as a backstop if the checkpointer falls behind.
+	q.Add("_pragma", "wal_autocheckpoint(16384)")
+	q.Add("_pragma", "cache_size(-65536)")
+	w, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -41,17 +52,45 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	r.SetMaxOpenConns(8)
-	d := &DB{W: w, R: r}
+	c, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		_ = w.Close()
+		_ = r.Close()
+		return nil, err
+	}
+	c.SetMaxOpenConns(1)
+	d := &DB{W: w, R: r, ckpt: c, stop: make(chan struct{}), done: make(chan struct{})}
 	if _, err := w.Exec(schema); err != nil {
+		close(d.done)
 		_ = d.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	go d.checkpoint()
 	return d, nil
 }
 
+func (d *DB) checkpoint() {
+	defer close(d.done)
+	t := time.NewTicker(checkpointEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-t.C:
+			_, _ = d.ckpt.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+		}
+	}
+}
+
 func (d *DB) Close() error {
+	close(d.stop)
+	<-d.done
 	err := d.R.Close()
 	if e := d.W.Close(); err == nil {
+		err = e
+	}
+	if e := d.ckpt.Close(); err == nil {
 		err = e
 	}
 	return err

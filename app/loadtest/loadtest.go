@@ -27,6 +27,7 @@ import (
 	"events/app/market"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 	tdfeed "events/internal/feed"
 	"events/internal/stats"
 )
@@ -103,7 +104,7 @@ func Run(ctx context.Context, cfg Config, out io.Writer) error {
 	defer func() { _ = db.Close() }()
 
 	r := &run{cfg: cfg, out: out, rng: rand.New(rand.NewPCG(1, 2)), t0: time.Now()}
-	r.eng = engine.New(db, cfg.Log, cfg.Shards)
+	r.eng = engine.New(store.NewSQLite(db), cfg.Log, cfg.Shards)
 	r.eng.Candles = &fakeCandles{n: &r.fetches}
 	r.eng.OnAlerts = r.onAlerts
 	r.eng.Start()

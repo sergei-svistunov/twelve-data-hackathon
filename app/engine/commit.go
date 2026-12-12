@@ -2,11 +2,10 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"events/app/alert"
-	"events/app/rule"
+	"events/app/store"
 )
 
 // commitReq is a shard's pending writes. The shard blocks until done, so the
@@ -47,40 +46,31 @@ func (e *Engine) committer() {
 }
 
 func (e *Engine) write(batch []*commitReq) error {
-	ctx := context.Background()
 	t0 := time.Now()
-	var alerts, rows int64
-	err := e.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, r := range batch {
-			for i := range r.alerts {
-				if err := alert.Insert(ctx, tx, &r.alerts[i]); err != nil {
-					return err
-				}
-			}
-			alerts += int64(len(r.alerts))
-			for _, sl := range r.slots {
-				if sl.gone {
-					continue
-				}
-				if err := rule.SaveState(ctx, tx, sl.rule.ID, sl.symbol, &sl.st); err != nil {
-					return err
-				}
-				rows++
-			}
-			for _, iv := range r.ivs {
-				if err := iv.write(ctx, tx); err != nil {
-					return err
-				}
-			}
-			for _, sym := range r.syms {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO symbol_state (symbol, last_ts) VALUES (?,?)
-					ON CONFLICT(symbol) DO UPDATE SET last_ts=excluded.last_ts`, sym.symbol, sym.lastTS); err != nil {
-					return err
-				}
+	b := &e.batch
+	var rows int64
+	for _, r := range batch {
+		b.Alerts = append(b.Alerts, r.alerts...)
+		for _, sl := range r.slots {
+			if !sl.gone {
+				b.RuleStates = append(b.RuleStates, store.RuleState{RuleID: sl.rule.ID, Symbol: sl.symbol, State: sl.st})
 			}
 		}
-		return nil
-	})
+		for _, iv := range r.ivs {
+			iv.collect(b)
+		}
+		for _, sym := range r.syms {
+			b.Symbols = append(b.Symbols, store.SymbolTS{Symbol: sym.symbol, LastTS: sym.lastTS})
+		}
+	}
+	alerts, rows := int64(len(b.Alerts)), int64(len(b.RuleStates))
+	err := e.store.Commit(context.Background(), b)
+	clear(b.Alerts)
+	clear(b.RuleStates)
+	clear(b.Symbols)
+	clear(b.Candles)
+	clear(b.Prunes)
+	b.Alerts, b.RuleStates, b.Symbols, b.Candles, b.Prunes = b.Alerts[:0], b.RuleStates[:0], b.Symbols[:0], b.Candles[:0], b.Prunes[:0]
 	if err != nil {
 		return err
 	}

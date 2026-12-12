@@ -2,13 +2,12 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
 	"events/app/market"
-	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 // histCap bounds the closed candles kept per (symbol, interval), in memory and
@@ -87,31 +86,14 @@ func newIvState(symbol, interval string, secs int64) *ivState {
 
 // load restores the stored candles: the newest row is the candle in progress
 // because a candle is only closed by the first tick of the next interval.
-func (iv *ivState) load(ctx context.Context, db *sqlite.DB) error {
-	rows, err := db.R.QueryContext(ctx,
-		`SELECT open_ts, open, high, low, close FROM candles WHERE symbol=? AND interval=? ORDER BY open_ts DESC LIMIT ?`,
-		iv.symbol, iv.interval, histCap+1)
-	if err != nil {
+func (iv *ivState) load(ctx context.Context, st store.Store) error {
+	cs, err := st.Candles(ctx, iv.symbol, iv.interval, histCap+1)
+	if err != nil || len(cs) == 0 {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var cs []market.Candle
-	for rows.Next() {
-		var c market.Candle
-		if err := rows.Scan(&c.TS, &c.Open, &c.High, &c.Low, &c.Close); err != nil {
-			return err
-		}
-		cs = append(cs, c)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(cs) == 0 {
-		return nil
-	}
-	iv.builder.Restore(cs[0])
-	for i := len(cs) - 1; i >= 1; i-- {
-		iv.hist = append(iv.hist, closeRec{cs[i].TS, cs[i].Close})
+	iv.builder.Restore(cs[len(cs)-1])
+	for _, c := range cs[:len(cs)-1] {
+		iv.hist = append(iv.hist, closeRec{c.TS, c.Close})
 	}
 	return nil
 }
@@ -211,31 +193,17 @@ func (iv *ivState) seed(cs []market.Candle) {
 	}
 }
 
-const upsertCandle = `INSERT OR REPLACE INTO candles (symbol, interval, open_ts, open, high, low, close) VALUES (?,?,?,?,?,?,?)`
-
-// write stores the candles closed since the last flush plus the one in progress.
-func (iv *ivState) write(ctx context.Context, tx *sql.Tx) error {
-	put := func(c *market.Candle) error {
-		_, err := tx.ExecContext(ctx, upsertCandle, iv.symbol, iv.interval, c.TS, c.Open, c.High, c.Low, c.Close)
-		return err
-	}
-	for i := range iv.pending {
-		if err := put(&iv.pending[i]); err != nil {
-			return err
-		}
+// collect adds the candles closed since the last flush plus the one in progress.
+func (iv *ivState) collect(b *store.Batch) {
+	for _, c := range iv.pending {
+		b.Candles = append(b.Candles, store.CandleRow{Symbol: iv.symbol, Interval: iv.interval, C: c})
 	}
 	if c, ok := iv.builder.Open(); ok {
-		if err := put(&c); err != nil {
-			return err
-		}
+		b.Candles = append(b.Candles, store.CandleRow{Symbol: iv.symbol, Interval: iv.interval, C: c})
 	}
 	if iv.pruneBefore != 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM candles WHERE symbol=? AND interval=? AND open_ts<=?`,
-			iv.symbol, iv.interval, iv.pruneBefore); err != nil {
-			return err
-		}
+		b.Prunes = append(b.Prunes, store.Prune{Symbol: iv.symbol, Interval: iv.interval, Before: iv.pruneBefore})
 	}
-	return nil
 }
 
 func (iv *ivState) written() {
@@ -252,7 +220,7 @@ func (s *shard) attach(sym *symState, ind *rule.Indicator) {
 	if iv == nil {
 		iv = newIvState(sym.symbol, ind.Interval, secs)
 		if iv.persist {
-			if err := iv.load(context.Background(), s.e.db); err != nil {
+			if err := iv.load(context.Background(), s.e.store); err != nil {
 				s.e.log.Error("load candles", "symbol", sym.symbol, "interval", ind.Interval, "err", err)
 			}
 		}

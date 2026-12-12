@@ -15,6 +15,7 @@ import (
 	"events/app/engine"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 	tdfeed "events/internal/feed"
 )
 
@@ -25,7 +26,7 @@ func TestWorkerStreamsTicksAndCountsRefusedSymbols(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	eng := engine.New(db, log, 2)
+	eng := engine.New(store.NewSQLite(db), log, 2)
 	var mu sync.Mutex
 	var got []alert.Alert
 	eng.OnAlerts = func(as []alert.Alert) {

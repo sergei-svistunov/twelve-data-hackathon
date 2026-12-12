@@ -9,6 +9,7 @@ import (
 
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 func benchShard(b *testing.B, ruleJSON string) (*shard, []Tick) {
@@ -18,7 +19,7 @@ func benchShard(b *testing.B, ruleJSON string) (*shard, []Tick) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = db.Close() })
-	e := New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	e := New(store.NewSQLite(db), slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
 	r, err := rule.Parse([]byte(ruleJSON))
 	if err != nil {
 		b.Fatal(err)

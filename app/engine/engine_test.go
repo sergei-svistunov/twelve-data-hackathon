@@ -11,6 +11,7 @@ import (
 	"events/app/alert"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 func open(t *testing.T, path string) (*sqlite.DB, *Engine, *rule.Repository) {
@@ -19,7 +20,7 @@ func open(t *testing.T, path string) (*sqlite.DB, *Engine, *rule.Repository) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), 4)
+	e := New(store.NewSQLite(db), slog.New(slog.NewTextHandler(io.Discard, nil)), 4)
 	e.Start()
 	return db, e, rule.NewRepository(db)
 }
@@ -61,7 +62,7 @@ func TestFiresOnceAndSurvivesRestart(t *testing.T) {
 	db, e, repo = open(t, path)
 	defer func() { _ = db.Close() }()
 	defer e.Stop()
-	if err := e.Load(context.Background(), repo); err != nil {
+	if err := load(e, db, repo); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Ingest([]Tick{tick("EVAL:A", 13, 3), tick("EVAL:A", 9, 4), tick("EVAL:A", 10.5, 5)}, true); err != nil {
@@ -89,9 +90,23 @@ func TestAlwaysTrueFiresOnce(t *testing.T) {
 	}
 }
 
+// load restores the stored rules and their state the way serve does.
+func load(e *Engine, db *sqlite.DB, repo *rule.Repository) error {
+	all, err := repo.All(context.Background())
+	if err != nil {
+		return err
+	}
+	st, err := store.NewSQLite(db).Load(context.Background())
+	if err != nil {
+		return err
+	}
+	e.Load(all, st.RuleStates)
+	return nil
+}
+
 func alertsOf(t *testing.T, db *sqlite.DB) []alert.Alert {
 	t.Helper()
-	a, err := alert.NewRepository(db).Since(context.Background(), "u1", time.Unix(0, 0))
+	a, err := store.NewSQLite(db).AlertsSince(context.Background(), "u1", time.Unix(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

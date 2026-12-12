@@ -5,7 +5,6 @@ package eval
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -16,15 +15,14 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"events/app/engine"
-	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 const Prefix = "EVAL:"
 
 type Service struct {
 	eng *engine.Engine
-	db  *sqlite.DB
 
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -36,25 +34,15 @@ const (
 	maxSymbols = engine.MaxEvalSymbols
 )
 
-func NewService(eng *engine.Engine, db *sqlite.DB) *Service {
-	return &Service{eng: eng, db: db, last: map[string]time.Time{}}
+func NewService(eng *engine.Engine) *Service {
+	return &Service{eng: eng, last: map[string]time.Time{}}
 }
 
-func (s *Service) Load(ctx context.Context) error {
-	rows, err := s.db.R.QueryContext(ctx, `SELECT symbol, last_ts FROM symbol_state`)
-	if err != nil {
-		return err
+// Load restores the last tick time of each EVAL: symbol.
+func (s *Service) Load(symbols []store.SymbolTS) {
+	for _, y := range symbols {
+		s.last[y.Symbol] = time.Unix(0, y.LastTS).UTC()
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var sym string
-		var ts int64
-		if err := rows.Scan(&sym, &ts); err != nil {
-			return err
-		}
-		s.last[sym] = time.Unix(0, ts).UTC()
-	}
-	return rows.Err()
 }
 
 type tickIn struct {
@@ -89,6 +77,23 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 		ticks[i] = engine.Tick{Symbol: t.Symbol, Price: *t.Price, TS: ts.UTC()}
 	}
 
+	wait, err := s.enqueue(ticks)
+	if err != nil {
+		return 0, err
+	}
+	if err := wait(); err != nil {
+		return 0, err
+	}
+	return len(ticks), nil
+}
+
+// enqueue checks the order of every symbol and queues the ticks under one
+// lock, so concurrent requests reach the engine in the order they were
+// checked; the durable commit is awaited outside it. The order check advances
+// once the ticks are queued, commit failure or not: the engine has applied
+// them, and a retried batch must not be evaluated twice. The engine stores
+// each symbol's last timestamp with the alerts, so the check survives a crash.
+func (s *Service) enqueue(ticks []engine.Tick) (func() error, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev := make(map[string]time.Time, 4)
@@ -99,33 +104,24 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 			var known bool
 			if p, known = s.last[t.Symbol]; !known {
 				if len(s.last)+fresh >= maxSymbols {
-					return 0, &BadRequest{fmt.Sprintf("ticks[%d]: too many EVAL symbols (at most %d); reuse symbol names", i, maxSymbols)}
+					return nil, &BadRequest{fmt.Sprintf("ticks[%d]: too many EVAL symbols (at most %d); reuse symbol names", i, maxSymbols)}
 				}
 				fresh++
 			}
 		}
 		if t.TS.Before(p) {
-			return 0, &BadRequest{fmt.Sprintf("ticks[%d]: %s timestamp %s is before the previous tick", i, t.Symbol, t.TS.Format(alertLayout))}
+			return nil, &BadRequest{fmt.Sprintf("ticks[%d]: %s timestamp %s is before the previous tick", i, t.Symbol, t.TS.Format(alertLayout))}
 		}
 		prev[t.Symbol] = t.TS
 	}
-	// The engine stores each symbol's last timestamp in the same transaction
-	// as the alerts, so the ordering check survives a crash at any point. The
-	// in-memory check advances even if the commit failed: the engine has
-	// applied the ticks, and a retried batch must not be evaluated twice.
-	err := s.eng.Ingest(ticks, true)
-	if !errors.Is(err, engine.ErrStopped) {
-		for sym, ts := range prev {
-			s.last[sym] = ts
-		}
-	}
+	wait, err := s.eng.Enqueue(ticks)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for sym, ts := range prev {
 		s.last[sym] = ts
 	}
-	return len(ticks), nil
+	return wait, nil
 }
 
 const alertLayout = "2006-01-02T15:04:05.000Z"

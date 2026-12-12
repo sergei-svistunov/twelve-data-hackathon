@@ -25,22 +25,15 @@ func (r *Repository) Insert(ctx context.Context, user string, ru *Rule) error {
 	return err
 }
 
-// Delete removes the rule and its edge state; reports whether it existed for that user.
+// Delete removes the rule; reports whether it existed for that user. Its
+// state belongs to the store and is dropped by whatever ran the rule.
 func (r *Repository) Delete(ctx context.Context, user, id string) (bool, error) {
-	found := false
-	err := r.db.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM rules WHERE id=? AND user_id=?`, id, user)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		found = n > 0
-		if found {
-			_, err = tx.ExecContext(ctx, `DELETE FROM rule_state WHERE rule_id=?`, id)
-		}
-		return err
-	})
-	return found, err
+	res, err := r.db.W.ExecContext(ctx, `DELETE FROM rules WHERE id=? AND user_id=?`, id, user)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 type Stored struct {
@@ -151,42 +144,4 @@ func (r *Repository) All(ctx context.Context) ([]Stored, error) {
 		out = append(out, s)
 	}
 	return out, rows.Err()
-}
-
-type StateRow struct {
-	RuleID string
-	Symbol string
-	State  State
-}
-
-func (r *Repository) LoadStates(ctx context.Context) ([]StateRow, error) {
-	rows, err := r.db.R.QueryContext(ctx, `SELECT rule_id, symbol, fired, prev FROM rule_state`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []StateRow
-	for rows.Next() {
-		var sr StateRow
-		var fired int
-		var prev []byte
-		if err := rows.Scan(&sr.RuleID, &sr.Symbol, &fired, &prev); err != nil {
-			return nil, err
-		}
-		sr.State = State{Fired: fired != 0, Prev: prev}
-		out = append(out, sr)
-	}
-	return out, rows.Err()
-}
-
-func SaveState(ctx context.Context, q sqlite.Querier, ruleID, symbol string, st *State) error {
-	fired := 0
-	if st.Fired {
-		fired = 1
-	}
-	_, err := q.ExecContext(ctx,
-		`INSERT INTO rule_state (rule_id, symbol, fired, prev) VALUES (?,?,?,?)
-		 ON CONFLICT(rule_id, symbol) DO UPDATE SET fired=excluded.fired, prev=excluded.prev`,
-		ruleID, symbol, fired, st.Prev)
-	return err
 }

@@ -1,15 +1,21 @@
 package alert
 
 import (
+	"context"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-type Controller struct{ repo *Repository }
+// Reader returns a user's alerts detected at or after since, oldest first.
+type Reader interface {
+	AlertsSince(ctx context.Context, user string, since time.Time) ([]Alert, error)
+}
 
-func NewController(repo *Repository) *Controller { return &Controller{repo: repo} }
+type Controller struct{ alerts Reader }
+
+func NewController(alerts Reader) *Controller { return &Controller{alerts: alerts} }
 
 func (c *Controller) Register(g *gin.RouterGroup) {
 	g.GET("/users/:user_id/alerts", c.list)
@@ -36,7 +42,7 @@ func (c *Controller) list(ctx *gin.Context) {
 		}
 		since = t
 	}
-	alerts, err := c.repo.Since(ctx.Request.Context(), ctx.Param("user_id"), since)
+	alerts, err := c.alerts.AlertsSince(ctx.Request.Context(), ctx.Param("user_id"), since)
 	if err != nil {
 		_ = ctx.Error(err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})

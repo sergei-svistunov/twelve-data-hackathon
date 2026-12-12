@@ -2,11 +2,15 @@
 package runtime
 
 import (
+	"context"
+	"log/slog"
+
 	"events/app/daily"
 	"events/app/engine"
 	"events/app/feed"
 	"events/app/news"
 	"events/app/rule"
+	"events/app/store"
 )
 
 type Runtime struct {
@@ -14,6 +18,8 @@ type Runtime struct {
 	Feed   *feed.Worker
 	Daily  *daily.Worker
 	News   *news.Worker
+	Store  store.Store
+	Log    *slog.Logger
 }
 
 func (r *Runtime) RuleAdded(user string, ru *rule.Rule) {
@@ -40,4 +46,9 @@ func (r *Runtime) RuleRemoved(ru *rule.Rule) {
 	}
 	r.Engine.RemoveRule(ru.ID, ru.Symbols)
 	r.Feed.Unsubscribe(ru.Symbols)
+	// A shard commit still in flight may write the state back; such an orphan
+	// is harmless (rule ids are never reused) and dropped at the next start.
+	if err := r.Store.Commit(context.Background(), &store.Batch{DeleteRules: []string{ru.ID}}); err != nil {
+		r.Log.Error("delete rule state", "rule", ru.ID, "err", err)
+	}
 }

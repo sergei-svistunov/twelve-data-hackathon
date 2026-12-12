@@ -16,8 +16,8 @@ import (
 
 	"events/app/alert"
 	"events/app/market"
-	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 type Tick struct {
@@ -31,7 +31,8 @@ type Tick struct {
 }
 
 type Engine struct {
-	db     *sqlite.DB
+	store  store.Store
+	batch  store.Batch
 	log    *slog.Logger
 	shards []*shard
 	wg     sync.WaitGroup
@@ -66,8 +67,8 @@ type Engine struct {
 // bound, so the engine never drops ticks it was given.
 const MaxEvalSymbols = 10_000
 
-func New(db *sqlite.DB, log *slog.Logger, shards int) *Engine {
-	e := &Engine{db: db, log: log, commits: make(chan *commitReq, shards)}
+func New(st store.Store, log *slog.Logger, shards int) *Engine {
+	e := &Engine{store: st, log: log, commits: make(chan *commitReq, shards)}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	e.warm = newWarmer(e)
 	for i := 0; i < shards; i++ {
@@ -145,16 +146,8 @@ func (e *Engine) shardIdx(symbol string) int {
 
 func (e *Engine) shardOf(symbol string) *shard { return e.shards[e.shardIdx(symbol)] }
 
-// Load restores rules and their edge state; call before Start-ing feeds.
-func (e *Engine) Load(ctx context.Context, rules *rule.Repository) error {
-	all, err := rules.All(ctx)
-	if err != nil {
-		return err
-	}
-	states, err := rules.LoadStates(ctx)
-	if err != nil {
-		return err
-	}
+// Load restores stream rules with their edge state; call before Start-ing feeds.
+func (e *Engine) Load(all []rule.Stored, states []store.RuleState) {
 	byKey := make(map[[2]string]rule.State, len(states))
 	for _, s := range states {
 		byKey[[2]string{s.RuleID, s.Symbol}] = s.State
@@ -172,7 +165,6 @@ func (e *Engine) Load(ctx context.Context, rules *rule.Repository) error {
 		e.AddRule(s.User, s.Rule, restored)
 	}
 	e.Sync()
-	return nil
 }
 
 // AddRule registers a stream rule; restored carries persisted state per symbol.
@@ -236,17 +228,57 @@ var groupPool = sync.Pool{New: func() any { return new([]*tickBatch) }}
 // returns. With wait=true it returns only after every tick has been checked
 // and its alerts are committed.
 func (e *Engine) Ingest(ticks []Tick, wait bool) error {
-	if !e.open() {
-		return ErrStopped
-	}
-	defer e.sendMu.RUnlock()
-	switch len(ticks) {
-	case 0:
+	if !wait {
+		if !e.open() {
+			return ErrStopped
+		}
+		defer e.sendMu.RUnlock()
+		e.dispatch(ticks, false)
 		return nil
-	case 1:
+	}
+	done, err := e.Enqueue(ticks)
+	if err != nil {
+		return err
+	}
+	return done()
+}
+
+// Enqueue queues ticks behind everything sent before and returns a function
+// that waits until they are checked and their alerts committed. Ticks of one
+// symbol are handled in the order of Enqueue calls, so a caller may serialize
+// only the enqueue and wait outside its lock.
+func (e *Engine) Enqueue(ticks []Tick) (wait func() error, err error) {
+	if !e.open() {
+		return nil, ErrStopped
+	}
+	results := e.dispatch(ticks, true)
+	e.sendMu.RUnlock()
+	return func() error {
+		var first error
+		for _, c := range results {
+			if err := <-c; err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	}, nil
+}
+
+// dispatch sends ticks to their shards; with wait it returns one result channel per shard used.
+func (e *Engine) dispatch(ticks []Tick, wait bool) []chan error {
+	if len(ticks) == 0 {
+		return nil
+	}
+	if len(ticks) == 1 {
 		b := getBatch()
 		b.ticks = append(b.ticks, ticks[0])
-		return e.send(e.shards[e.shardIdx(ticks[0].Symbol)], b, wait)
+		var results []chan error
+		if wait {
+			b.done = make(chan error, 1)
+			results = []chan error{b.done}
+		}
+		e.shards[e.shardIdx(ticks[0].Symbol)].in <- b
+		return results
 	}
 	gp := groupPool.Get().(*[]*tickBatch)
 	groups := *gp
@@ -274,24 +306,7 @@ func (e *Engine) Ingest(ticks []Tick, wait bool) error {
 	}
 	*gp = groups
 	groupPool.Put(gp)
-	var first error
-	for _, c := range results {
-		if err := <-c; err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
-
-func (e *Engine) send(s *shard, b *tickBatch, wait bool) error {
-	if !wait {
-		s.in <- b
-		return nil
-	}
-	done := make(chan error, 1)
-	b.done = done
-	s.in <- b
-	return <-done
+	return results
 }
 
 type msg interface{}
@@ -497,7 +512,7 @@ func (s *shard) symbol(name string) *symState {
 	if persisted(name) {
 		for _, in := range intradayIntervals {
 			iv := newIvState(name, in.name, in.secs)
-			if err := iv.load(context.Background(), s.e.db); err != nil {
+			if err := iv.load(context.Background(), s.e.store); err != nil {
 				s.e.log.Error("load candles", "symbol", name, "interval", in.name, "err", err)
 			}
 			sym.ivs = append(sym.ivs, iv)

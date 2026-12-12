@@ -30,6 +30,7 @@ import (
 	"events/app/platform/server"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 	"events/app/ui"
 )
 
@@ -63,7 +64,9 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 
 	budget := twelvedata.NewBudget(590, 40)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
-	eng := engine.New(db, log, runtime.NumCPU())
+	st := store.NewSQLite(db)
+	defer func() { _ = st.Close() }()
+	eng := engine.New(st, log, runtime.NumCPU())
 	if os.Getenv("TD_API_KEY") != "" {
 		eng.Candles = market.NewTDSource(td)
 	}
@@ -80,13 +83,24 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	}
 	worker := feed.NewWorker(feedURL, eng, log)
 	rules := rule.NewRepository(db)
-	if err := eng.Load(ctx, rules); err != nil {
-		return fmt.Errorf("load rules: %w", err)
-	}
 	stored, err := rules.All(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("load rules: %w", err)
 	}
+	state, err := st.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load state: %w", err)
+	}
+	live := make(map[string]bool, len(stored))
+	for _, s := range stored {
+		live[s.Rule.ID] = true
+	}
+	if gone := state.Orphans(live); len(gone) > 0 {
+		if err := st.Commit(ctx, &store.Batch{DeleteRules: gone}); err != nil {
+			return fmt.Errorf("drop state of deleted rules: %w", err)
+		}
+	}
+	eng.Load(stored, state.RuleStates)
 	for _, s := range stored {
 		if s.Rule.Mode == rule.Stream {
 			worker.Subscribe(s.Rule.Symbols)
@@ -96,18 +110,16 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 		go worker.Run(ctx)
 	}
 
-	evalSvc := eval.NewService(eng, db)
-	if err := evalSvc.Load(ctx); err != nil {
-		return fmt.Errorf("load eval state: %w", err)
-	}
+	evalSvc := eval.NewService(eng)
+	evalSvc.Load(state.Symbols)
 
 	dailySvc := daily.NewService(td, nil)
-	dailyWorker := daily.NewWorker(dailySvc, daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})
+	dailyWorker := daily.NewWorker(dailySvc, daily.NewRepository(st), log, daily.Config{Credits: budget.Stats})
 	if err := dailyWorker.Load(ctx, stored); err != nil {
 		return fmt.Errorf("load daily rules: %w", err)
 	}
 	go dailyWorker.Run(ctx)
-	newsWorker := news.NewWorker(td, dailySvc, news.NewRepository(db), log, news.Config{})
+	newsWorker := news.NewWorker(td, dailySvc, news.NewRepository(st), log, news.Config{})
 	if err := newsWorker.Load(ctx, stored); err != nil {
 		return fmt.Errorf("load news rules: %w", err)
 	}
@@ -115,8 +127,8 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 
 	router := server.New(log)
 	api := router.Group("/")
-	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker, News: newsWorker})).Register(api)
-	alert.NewController(alert.NewRepository(db)).Register(api)
+	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker, News: newsWorker, Store: st, Log: log})).Register(api)
+	alert.NewController(st).Register(api)
 	eval.NewController(evalSvc).Register(api)
 	openapi.NewController().Register(api)
 	ui.NewController().Register(api)

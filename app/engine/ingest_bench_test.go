@@ -10,6 +10,7 @@ import (
 
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 // BenchmarkIngest measures the feed path end to end through the public API:
@@ -25,7 +26,7 @@ func BenchmarkIngest(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.Cleanup(func() { _ = db.Close() })
-			e := New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), 8)
+			e := New(store.NewSQLite(db), slog.New(slog.NewTextHandler(io.Discard, nil)), 8)
 			e.Start()
 			b.Cleanup(e.Stop)
 			const nsym = 1000

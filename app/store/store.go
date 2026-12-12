@@ -74,6 +74,29 @@ type State struct {
 	News       []NewsState
 }
 
+// Orphans returns the rules that have state but are not live: deleted while
+// a commit of theirs was in flight, or before a crash.
+func (s *State) Orphans(live map[string]bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if !live[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, r := range s.RuleStates {
+		add(r.RuleID)
+	}
+	for _, d := range s.Daily {
+		add(d.RuleID)
+	}
+	for _, n := range s.News {
+		add(n.RuleID)
+	}
+	return out
+}
+
 type Store interface {
 	// Commit returns once the batch is durable and visible to AlertsSince and Candles.
 	Commit(ctx context.Context, b *Batch) error

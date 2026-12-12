@@ -19,6 +19,7 @@ import (
 	"events/app/datasource/twelvedata/tdtest"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/store"
 )
 
 type clock struct {
@@ -141,7 +142,7 @@ func (h *harness) start() {
 	h.t.Helper()
 	client := twelvedata.New(twelvedata.Config{BaseURL: h.srv.URL, APIKey: "k", Limiter: twelvedata.NewBudget(10000, 0), Now: h.clk.now})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h.w = NewWorker(client, daily.NewService(client, h.clk.now), NewRepository(h.db), log,
+	h.w = NewWorker(client, daily.NewService(client, h.clk.now), NewRepository(store.NewSQLite(h.db)), log,
 		Config{Rate: 6000, MinInterval: interval, Tick: 2 * time.Millisecond, Now: h.clk.now})
 	stored, err := h.rules.All(context.Background())
 	if err != nil {
