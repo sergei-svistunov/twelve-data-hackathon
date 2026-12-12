@@ -48,21 +48,30 @@ func (e *Engine) committer() {
 func (e *Engine) write(batch []*commitReq) error {
 	t0 := time.Now()
 	b := &e.batch
-	var rows int64
 	for _, r := range batch {
-		b.Alerts = append(b.Alerts, r.alerts...)
-		for _, sl := range r.slots {
-			if !sl.gone {
-				b.RuleStates = append(b.RuleStates, store.RuleState{RuleID: sl.rule.ID, Symbol: sl.symbol, State: sl.st})
-			}
-		}
-		for _, iv := range r.ivs {
-			iv.collect(b)
-		}
-		for _, sym := range r.syms {
-			b.Symbols = append(b.Symbols, store.SymbolTS{Symbol: sym.symbol, LastTS: sym.lastTS})
+		r.fill(b)
+	}
+	return e.commitBatch(b, t0)
+}
+
+// fill adds a shard's pending writes to b.
+func (r *commitReq) fill(b *store.Batch) {
+	b.Alerts = append(b.Alerts, r.alerts...)
+	for _, sl := range r.slots {
+		if !sl.gone {
+			b.RuleStates = append(b.RuleStates, store.RuleState{RuleID: sl.rule.ID, Symbol: sl.symbol, State: sl.st})
 		}
 	}
+	for _, iv := range r.ivs {
+		iv.collect(b)
+	}
+	for _, sym := range r.syms {
+		b.Symbols = append(b.Symbols, store.SymbolTS{Symbol: sym.symbol, LastTS: sym.lastTS})
+	}
+}
+
+// commitBatch commits b, then empties it for reuse.
+func (e *Engine) commitBatch(b *store.Batch, t0 time.Time) error {
 	alerts, rows := int64(len(b.Alerts)), int64(len(b.RuleStates))
 	err := e.store.Commit(context.Background(), b)
 	clear(b.Alerts)

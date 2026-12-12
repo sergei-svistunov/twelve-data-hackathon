@@ -43,6 +43,9 @@ type Engine struct {
 	Candles market.CandleSource
 
 	commits chan *commitReq
+	// direct: the store groups concurrent commits itself, so each shard
+	// commits (and encodes) its own batch and the committer is not used.
+	direct bool
 	cwg     sync.WaitGroup
 	warm    *warmer
 
@@ -69,6 +72,7 @@ const MaxEvalSymbols = 10_000
 
 func New(st store.Store, log *slog.Logger, shards int) *Engine {
 	e := &Engine{store: st, log: log, commits: make(chan *commitReq, shards)}
+	_, e.direct = st.(store.Grouping)
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	e.warm = newWarmer(e)
 	for i := 0; i < shards; i++ {
@@ -393,6 +397,7 @@ type shard struct {
 	waiters []chan error
 	prev    []uint8
 	req     commitReq
+	batch   store.Batch // used when the engine commits directly
 }
 
 func newShard(e *Engine) *shard {
@@ -629,8 +634,15 @@ func (s *shard) commit() {
 		return
 	}
 	s.req.alerts, s.req.slots, s.req.ivs, s.req.syms = s.alerts, s.dirty, s.dirtyIvs, s.dirtySyms
-	s.e.commits <- &s.req
-	err := <-s.req.done
+	var err error
+	if s.e.direct {
+		t0 := time.Now()
+		s.req.fill(&s.batch)
+		err = s.e.commitBatch(&s.batch, t0)
+	} else {
+		s.e.commits <- &s.req
+		err = <-s.req.done
+	}
 	if err != nil {
 		s.e.log.Error("commit alerts and rule state", "err", err)
 		s.release(err)

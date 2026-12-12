@@ -27,6 +27,17 @@ type JournalOptions struct {
 	OnFail func(error)
 }
 
+// Grouping is a Store whose Commit is safe to call from many goroutines at
+// once and groups concurrent commits itself (one fsync for many). Callers
+// then commit from their own goroutines, so encoding runs in parallel,
+// instead of funnelling every batch through one committer.
+type Grouping interface {
+	Store
+	GroupsCommits()
+}
+
+func (*Journal) GroupsCommits() {}
+
 // Journal is a Store that appends each Batch as one record to an
 // append-only journal and keeps the state in memory; alerts stay in the
 // journal and memory holds only where they are (24 bytes per alert). One
