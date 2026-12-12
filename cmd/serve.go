@@ -27,6 +27,7 @@ import (
 	"events/app/platform/server"
 	"events/app/platform/sqlite"
 	"events/app/rule"
+	"events/app/ui"
 )
 
 func serveCmd() *cobra.Command {
@@ -97,6 +98,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	alert.NewController(alert.NewRepository(db)).Register(api)
 	eval.NewController(evalSvc, token).Register(api)
 	openapi.NewController().Register(api)
+	ui.NewController().Register(api)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY")})
 	backtest.NewController(backtest.NewService(rules, td)).Register(api)
 

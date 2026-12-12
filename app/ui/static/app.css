@@ -1,0 +1,66 @@
+:root {
+  --bs-body-bg: #eef1f5;
+  --bs-body-color: #1b2433;
+  --bs-secondary-color: #5f6b7c;
+  --bs-border-color: #d5dbe4;
+  --bs-primary: #2447e0;
+  --bs-primary-rgb: 36, 71, 224;
+  --bs-link-color: #2447e0;
+  --up: #0f8a5f;
+  --down: #c23b3b;
+  --fresh: #e8a21a;
+  --bs-border-radius: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.btn-primary { --bs-btn-bg: #2447e0; --bs-btn-border-color: #2447e0; --bs-btn-hover-bg: #1b38b8; --bs-btn-hover-border-color: #1b38b8; --bs-btn-active-bg: #172f9a; --bs-btn-active-border-color: #172f9a; }
+.app-nav { background: #1b2433; color: #fff; }
+.app-nav .navbar-brand { color: #fff; font-weight: 650; letter-spacing: 0.01em; }
+.user-box { width: 11rem; }
+.conn { display: inline-flex; align-items: center; gap: .4rem; color: #c5cdd9; font-size: .85rem; }
+.conn .dot { width: .6rem; height: .6rem; border-radius: 50%; background: #8793a5; }
+.conn.ok .dot { background: #3ccf91; }
+.conn.bad .dot { background: #ef6b6b; }
+
+.sentence-box { border-left: 4px solid var(--bs-primary); background: #f7f9fc; padding: .85rem 1rem; border-radius: 0 .5rem .5rem 0; }
+.sentence, .rule-sentence { font-family: ui-serif, Georgia, "Times New Roman", serif; font-size: 1.3rem; line-height: 1.5; }
+.rule-sentence { font-size: 1.1rem; }
+.tok { padding: 0 .25em; border-radius: .25rem; background: rgba(36, 71, 224, .09); white-space: nowrap; }
+.tok.sym { background: #1b2433; color: #fff; font-family: system-ui, sans-serif; font-size: .8em; font-weight: 600; padding: .05em .45em; }
+.tok.op { background: none; font-style: italic; padding: 0; }
+.tok.op.dir-up { color: var(--up); font-weight: 600; }
+.tok.op.dir-down { color: var(--down); font-weight: 600; }
+.tok.empty { color: var(--bs-secondary-color); background: none; border: 1px dashed var(--bs-border-color); }
+
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; padding: .35rem .5rem; min-height: 2.4rem; cursor: text; }
+.chips:focus-within { border-color: #8aa0f0; box-shadow: 0 0 0 .25rem rgba(36, 71, 224, .2); }
+.chips input { border: 0; outline: 0; flex: 1 1 8rem; min-width: 6rem; background: transparent; }
+.chip { display: inline-flex; align-items: center; gap: .3rem; background: #1b2433; color: #fff; border-radius: .35rem; padding: .1rem .2rem .1rem .55rem; font-size: .85rem; font-weight: 600; }
+.chip button { border: 0; background: none; color: #c5cdd9; line-height: 1; padding: 0 .3rem; font-size: 1.05rem; }
+.chip button:hover { color: #fff; }
+
+.group { border: 1px solid var(--bs-border-color); border-left: 4px solid #8793a5; border-radius: .5rem; background: #fff; padding: .75rem; }
+.group .group { background: #f7f9fc; margin-top: .5rem; }
+.group.all { border-left-color: var(--bs-primary); }
+.group.any { border-left-color: var(--fresh); }
+.cmp { display: grid; grid-template-columns: 1fr 9.5rem 1fr auto; gap: .5rem; align-items: start; padding: .5rem 0; border-top: 1px dashed var(--bs-border-color); }
+.cmp:first-of-type { border-top: 0; }
+.operand { display: flex; flex-wrap: wrap; gap: .35rem; }
+.operand > * { flex: 1 1 5rem; min-width: 0; }
+.operand > select.kind { flex: 0 0 100%; }
+.cmp .remove { align-self: center; }
+@media (max-width: 767px) { .cmp { grid-template-columns: 1fr; } .cmp .remove { justify-self: end; } }
+
+.rule-card .meta { font-size: .85rem; color: var(--bs-secondary-color); }
+.rule-card.fresh { animation: flash 1.6s ease-out 1; }
+@keyframes flash { from { box-shadow: 0 0 0 .3rem rgba(232, 162, 26, .55); } to { box-shadow: none; } }
+.backtest-out { font-size: .9rem; }
+.backtest-out table { width: 100%; }
+
+.feed-wrap { position: sticky; top: 1rem; }
+#feed { max-height: calc(100vh - 7rem); overflow: auto; }
+.alert-item { border-left: 4px solid transparent; }
+.alert-item.fresh { border-left-color: var(--fresh); background: #fff8e8; animation: fade 4s ease-out 1 forwards; }
+@keyframes fade { 0%, 70% { background: #fff8e8; } 100% { background: #fff; } }
+.alert-item .sym { font-weight: 700; }
+.alert-item .vals { font-size: .85rem; color: var(--bs-secondary-color); }
+@media (prefers-reduced-motion: reduce) { .rule-card.fresh, .alert-item.fresh { animation: none; } }

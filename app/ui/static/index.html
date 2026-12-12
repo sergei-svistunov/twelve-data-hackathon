@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market alerts</title>
+  <link rel="stylesheet" href="/static/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<nav class="navbar app-nav">
+  <div class="container-xl">
+    <span class="navbar-brand mb-0 h1">Market alerts</span>
+    <div class="d-flex align-items-center gap-3">
+      <span id="conn" class="conn" role="status" title="Connection to the engine"><span class="dot"></span><span id="conn-text">connecting</span></span>
+      <div class="input-group input-group-sm user-box">
+        <label class="input-group-text" for="user">Trader</label>
+        <input id="user" class="form-control" value="trader-1" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+  </div>
+</nav>
+
+<main class="container-xl py-4">
+  <div class="row g-4">
+    <div class="col-lg-8">
+      <section class="card shadow-sm mb-4" aria-labelledby="compose-h">
+        <div class="card-body">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h2 id="compose-h" class="h5 mb-0">New rule</h2>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Editor mode">
+              <input type="radio" class="btn-check" name="mode" id="mode-build" autocomplete="off" checked>
+              <label class="btn btn-outline-secondary" for="mode-build">Builder</label>
+              <input type="radio" class="btn-check" name="mode" id="mode-json" autocomplete="off">
+              <label class="btn btn-outline-secondary" for="mode-json">JSON</label>
+            </div>
+          </div>
+
+          <div class="mb-3" id="templates" aria-label="Templates"></div>
+
+          <div class="sentence-box mb-3" aria-live="polite">
+            <div class="small text-secondary mb-1">This rule reads</div>
+            <div id="sentence" class="sentence"></div>
+            <div id="mode-hint" class="small text-secondary mt-2"></div>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-7">
+              <label class="form-label" for="symbols-input">Symbols</label>
+              <div class="form-control chips" id="chips">
+                <input id="symbols-input" list="symbol-suggestions" placeholder="Type a symbol and press Enter" autocomplete="off" spellcheck="false">
+              </div>
+              <datalist id="symbol-suggestions">
+                <option value="EUR/USD"><option value="GBP/USD"><option value="USD/JPY"><option value="BTC/USD"><option value="ETH/USD"><option value="AAPL"><option value="MSFT"><option value="NVDA"><option value="SPY">
+              </datalist>
+              <div class="form-text">The condition is checked separately for every symbol.</div>
+            </div>
+            <div class="col-md-5">
+              <label class="form-label" for="name">Name <span class="text-secondary">(optional)</span></label>
+              <input id="name" class="form-control" placeholder="Filled in from the sentence" autocomplete="off">
+            </div>
+          </div>
+
+          <div id="builder"></div>
+          <div id="json-pane" class="d-none">
+            <label class="form-label" for="json">Condition JSON</label>
+            <textarea id="json" class="form-control font-monospace" rows="10" spellcheck="false"></textarea>
+            <div class="form-text">The same shape as the API. Full schema: <a href="/openapi.json">/openapi.json</a>.</div>
+          </div>
+
+          <div id="form-error" class="alert alert-danger mt-3 d-none" role="alert"></div>
+
+          <div class="d-flex gap-2 mt-3">
+            <button id="create" class="btn btn-primary">Create rule</button>
+            <button id="reset" class="btn btn-outline-secondary" type="button">Clear</button>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="rules-h">
+        <div class="d-flex align-items-baseline justify-content-between mb-2">
+          <h2 id="rules-h" class="h5 mb-0">Active rules <span id="rules-count" class="badge text-bg-secondary ms-1">0</span></h2>
+        </div>
+        <div id="rules" class="vstack gap-3"></div>
+      </section>
+    </div>
+
+    <div class="col-lg-4">
+      <aside class="feed-wrap" aria-labelledby="feed-h">
+        <div class="d-flex align-items-baseline justify-content-between mb-2">
+          <h2 id="feed-h" class="h5 mb-0">Fired alerts <span id="alerts-count" class="badge text-bg-secondary ms-1">0</span></h2>
+        </div>
+        <div id="feed" class="list-group shadow-sm"></div>
+      </aside>
+    </div>
+  </div>
+</main>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="toast" class="toast align-items-center border-0" role="status" aria-live="polite"><div class="d-flex"><div class="toast-body" id="toast-body"></div></div></div></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
