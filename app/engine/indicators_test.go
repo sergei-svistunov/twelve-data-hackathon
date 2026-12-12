@@ -259,7 +259,7 @@ func TestRestartKeepsCandlesAndIndicators(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		defer e.Stop()
 		var rows int
-		if err := db.R.QueryRow(`SELECT count(*) FROM candles`).Scan(&rows); err != nil {
+		if err := db.R.QueryRow(`SELECT max(n) FROM (SELECT count(*) AS n FROM candles GROUP BY interval)`).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		if rows > histCap+2 {

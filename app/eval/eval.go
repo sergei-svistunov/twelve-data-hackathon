@@ -4,7 +4,6 @@ package eval
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -90,18 +89,9 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 		}
 		prev[t.Symbol] = t.TS
 	}
+	// The engine stores each symbol's last timestamp in the same transaction
+	// as the alerts, so the ordering check survives a crash at any point.
 	if err := s.eng.Ingest(ticks, true); err != nil {
-		return 0, err
-	}
-	if err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for sym, ts := range prev {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO symbol_state (symbol, last_ts) VALUES (?,?)
-				ON CONFLICT(symbol) DO UPDATE SET last_ts=excluded.last_ts`, sym, ts.UnixNano()); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
 		return 0, err
 	}
 	for sym, ts := range prev {

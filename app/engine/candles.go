@@ -21,6 +21,23 @@ const evalPrefix = "EVAL:"
 // no other history source; real ones are warmed up from /time_series.
 func persisted(symbol string) bool { return strings.HasPrefix(symbol, evalPrefix) }
 
+type intervalDef struct {
+	name string
+	secs int64
+}
+
+// intradayIntervals are the candle sizes built for every EVAL: symbol, shortest first.
+var intradayIntervals = func() []intervalDef {
+	var out []intervalDef
+	for name, in := range rule.Intervals {
+		if in.Seconds < 86400 {
+			out = append(out, intervalDef{name, in.Seconds})
+		}
+	}
+	slices.SortFunc(out, func(a, b intervalDef) int { return int(a.secs - b.secs) })
+	return out
+}()
+
 type closeRec struct {
 	ts    int64
 	close float64
@@ -243,7 +260,7 @@ func (s *shard) detach(sym *symState, ind *rule.Indicator) {
 			break
 		}
 	}
-	if len(iv.calcs) > 0 {
+	if len(iv.calcs) > 0 || iv.persist {
 		return
 	}
 	for i, x := range sym.ivs {

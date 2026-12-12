@@ -68,10 +68,10 @@ func TestSymbolStateReleasedWithLastRule(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
 	defer func() { _ = db.Close() }()
 	defer e.Stop()
-	r := mustRule(t, repo, "r1", `{"symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"indicator":{"name":"sma","interval":"1min","time_period":3}}}}`)
+	r := mustRule(t, repo, "r1", `{"symbols":["AAA","BBB"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"indicator":{"name":"sma","interval":"1min","time_period":3}}}}`)
 	e.AddRule("u1", r, nil)
 	e.Sync()
-	if err := e.Ingest([]Tick{tick("EVAL:A", 1, 0), tick("EVAL:B", 1, 0), tick("EVAL:C", 1, 0)}, true); err != nil {
+	if err := e.Ingest([]Tick{tick("AAA", 1, 0), tick("BBB", 1, 0), tick("CCC", 1, 0)}, true); err != nil {
 		t.Fatal(err)
 	}
 	count := func() int {
@@ -82,7 +82,7 @@ func TestSymbolStateReleasedWithLastRule(t *testing.T) {
 		return n
 	}
 	if got := count(); got != 2 {
-		t.Fatalf("symbols with state: %d, want 2 (a symbol without rules keeps none)", got)
+		t.Fatalf("symbols with state: %d, want 2 (a real symbol without rules keeps none)", got)
 	}
 	e.RemoveRule(r.ID, r.Symbols)
 	e.Sync()
@@ -109,5 +109,35 @@ func TestWarmUpPrefersSymbolsWithMoreRules(t *testing.T) {
 	}
 	if want := []string{"B/1min", "C/1min", "A/1min"}; !slices.Equal(order, want) {
 		t.Fatalf("fetch order %v, want %v", order, want)
+	}
+}
+
+func TestEvalSymbolKeepsCandlesWithoutRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "e.db")
+	db, e, repo := open(t, path)
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	var ticks []Tick
+	for i := range 4 {
+		ticks = append(ticks, tick("EVAL:A", float64(10+i), i*60))
+	}
+	if err := e.Ingest(ticks, true); err != nil {
+		t.Fatal(err)
+	}
+	var last int64
+	if err := db.R.QueryRow(`SELECT last_ts FROM symbol_state WHERE symbol='EVAL:A'`).Scan(&last); err != nil {
+		t.Fatal("last tick time must be committed with the ticks:", err)
+	}
+	if want := ticks[3].TS.UnixNano(); last != want {
+		t.Fatalf("symbol_state last_ts %d, want %d", last, want)
+	}
+	r := mustRule(t, repo, "r1", `{"symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min","time_period":3}},"op":"gt","right":{"value":10.5}}}`)
+	e.AddRule("u1", r, nil)
+	e.Sync()
+	if err := e.Ingest([]Tick{tick("EVAL:A", 1, 4*60)}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(alertsOf(t, db)); got != 1 {
+		t.Fatalf("sma(3) over candles closed before the rule existed is 12 > 10.5: want 1 alert, got %d", got)
 	}
 }

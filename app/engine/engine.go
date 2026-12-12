@@ -279,6 +279,10 @@ type symState struct {
 	slots    []*slot
 	ivs      []*ivState
 	byKey    map[string]*calcEntry
+	// lastTS is the latest EVAL: tick, stored with the alerts it produced so
+	// /eval/ticks can reject out-of-order ticks after a restart.
+	lastTS  int64
+	tsDirty bool
 }
 
 func (s *symState) Price() (float64, bool) { return s.price, s.hasPrice }
@@ -303,11 +307,12 @@ func (s *symState) iv(interval string) *ivState {
 }
 
 type shard struct {
-	e        *Engine
-	in       chan msg
-	syms     map[string]*symState
-	dirty    []*slot
-	dirtyIvs []*ivState
+	e         *Engine
+	in        chan msg
+	syms      map[string]*symState
+	dirty     []*slot
+	dirtyIvs  []*ivState
+	dirtySyms []*symState
 	// alerts and waiters wait for the next commit, which happens once the
 	// input queue is drained, so a burst of messages shares one transaction.
 	alerts  []alert.Alert
@@ -382,11 +387,7 @@ func (s *shard) handle(m msg) {
 		}
 		putBatch(v)
 	case *addSlot:
-		sym := s.syms[v.symbol]
-		if sym == nil {
-			sym = &symState{symbol: v.symbol}
-			s.syms[v.symbol] = sym
-		}
+		sym := s.symbol(v.symbol)
 		sym.slots = append(sym.slots, &slot{user: v.user, rule: v.rule, symbol: v.symbol, st: v.state})
 		s.e.warm.rules(v.symbol, 1)
 		for _, ind := range v.rule.Indicators {
@@ -424,15 +425,46 @@ func (s *shard) remove(v *removeSlot) {
 	}
 }
 
-// ticks evaluates the rules of each tick's symbol. A symbol without rules has
-// no state: a rule added later only reads ticks that arrive after it.
+// symbol returns the state of a symbol, creating it. An EVAL: symbol builds
+// candles at every intraday interval from its first tick, rules or not: it has
+// no other history, so an indicator rule added later still sees every candle.
+func (s *shard) symbol(name string) *symState {
+	if sym := s.syms[name]; sym != nil {
+		return sym
+	}
+	sym := &symState{symbol: name}
+	s.syms[name] = sym
+	if persisted(name) {
+		for _, in := range intradayIntervals {
+			iv := newIvState(name, in.name, in.secs)
+			if err := iv.load(context.Background(), s.e.db); err != nil {
+				s.e.log.Error("load candles", "symbol", name, "interval", in.name, "err", err)
+			}
+			sym.ivs = append(sym.ivs, iv)
+		}
+	}
+	return sym
+}
+
+// ticks evaluates the rules of each tick's symbol. A real symbol without rules
+// has no state: a rule added later only reads ticks that arrive after it.
 func (s *shard) ticks(ticks []Tick) {
 	s.e.stats.ticks.Add(int64(len(ticks)))
 	for i := range ticks {
 		t := &ticks[i]
 		sym := s.syms[t.Symbol]
 		if sym == nil {
-			continue
+			if !persisted(t.Symbol) {
+				continue
+			}
+			sym = s.symbol(t.Symbol)
+		}
+		if persisted(sym.symbol) {
+			sym.lastTS = t.TS.UnixNano()
+			if !sym.tsDirty {
+				sym.tsDirty = true
+				s.dirtySyms = append(s.dirtySyms, sym)
+			}
 		}
 		s.advance(sym, t)
 		sym.price, sym.hasPrice = t.Price, true
@@ -500,11 +532,11 @@ func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
 // and candle in one transaction, then notifies. On failure everything stays
 // pending and is retried with the next commit.
 func (s *shard) commit() {
-	if len(s.alerts) == 0 && len(s.dirty) == 0 && len(s.dirtyIvs) == 0 {
+	if len(s.alerts) == 0 && len(s.dirty) == 0 && len(s.dirtyIvs) == 0 && len(s.dirtySyms) == 0 {
 		s.release(nil)
 		return
 	}
-	s.req.alerts, s.req.slots, s.req.ivs = s.alerts, s.dirty, s.dirtyIvs
+	s.req.alerts, s.req.slots, s.req.ivs, s.req.syms = s.alerts, s.dirty, s.dirtyIvs, s.dirtySyms
 	s.e.commits <- &s.req
 	err := <-s.req.done
 	if err != nil {
@@ -522,6 +554,11 @@ func (s *shard) commit() {
 	}
 	clear(s.dirtyIvs)
 	s.dirtyIvs = s.dirtyIvs[:0]
+	for _, sym := range s.dirtySyms {
+		sym.tsDirty = false
+	}
+	clear(s.dirtySyms)
+	s.dirtySyms = s.dirtySyms[:0]
 	now := time.Now()
 	for _, r := range s.recv {
 		s.e.stats.latency.Record(now.Sub(r).Nanoseconds())

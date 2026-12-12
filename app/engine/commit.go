@@ -15,6 +15,7 @@ type commitReq struct {
 	alerts []alert.Alert
 	slots  []*slot
 	ivs    []*ivState
+	syms   []*symState
 	done   chan error
 }
 
@@ -68,6 +69,12 @@ func (e *Engine) write(batch []*commitReq) error {
 			}
 			for _, iv := range r.ivs {
 				if err := iv.write(ctx, tx); err != nil {
+					return err
+				}
+			}
+			for _, sym := range r.syms {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO symbol_state (symbol, last_ts) VALUES (?,?)
+					ON CONFLICT(symbol) DO UPDATE SET last_ts=excluded.last_ts`, sym.symbol, sym.lastTS); err != nil {
 					return err
 				}
 			}
