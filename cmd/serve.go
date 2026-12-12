@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"events/app/alert"
+	"events/app/backtest"
+	"events/app/datasource/twelvedata"
 	"events/app/engine"
 	"events/app/eval"
 	"events/app/feed"
@@ -95,6 +97,8 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	alert.NewController(alert.NewRepository(db)).Register(api)
 	eval.NewController(evalSvc, token).Register(api)
 	openapi.NewController().Register(api)
+	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY")})
+	backtest.NewController(backtest.NewService(rules, td)).Register(api)
 
 	srv := &http.Server{Addr: addr, Handler: router, ReadHeaderTimeout: 5 * time.Second}
 	if pprofAddr != "" {
