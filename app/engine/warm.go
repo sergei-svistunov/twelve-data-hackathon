@@ -21,6 +21,9 @@ type warmReq struct {
 	n         int
 	attempt   int
 	notBefore time.Time
+	// canceled is set under warmer.mu when the last rule needing the key
+	// goes while the fetch is in flight, so a failure is not retried.
+	canceled bool
 }
 
 type warmup struct {
@@ -33,15 +36,16 @@ type warmup struct {
 // thousands of warm-ups never blocks the tick path; the request rate is up to
 // the CandleSource's limiter.
 type warmer struct {
-	e       *Engine
-	mu      sync.Mutex
-	pending map[warmKey]*warmReq
-	nrules  map[string]int
-	wake    chan struct{}
+	e        *Engine
+	mu       sync.Mutex
+	pending  map[warmKey]*warmReq
+	inflight map[warmKey]*warmReq
+	nrules   map[string]int
+	wake     chan struct{}
 }
 
 func newWarmer(e *Engine) *warmer {
-	return &warmer{e: e, pending: map[warmKey]*warmReq{}, nrules: map[string]int{}, wake: make(chan struct{}, 1)}
+	return &warmer{e: e, pending: map[warmKey]*warmReq{}, inflight: map[warmKey]*warmReq{}, nrules: map[string]int{}, wake: make(chan struct{}, 1)}
 }
 
 func (w *warmer) start() {
@@ -87,7 +91,11 @@ func (w *warmer) request(s *shard, symbol, interval string, n int) {
 
 func (w *warmer) cancel(symbol, interval string) {
 	w.mu.Lock()
-	delete(w.pending, warmKey{symbol, interval})
+	k := warmKey{symbol, interval}
+	delete(w.pending, k)
+	if r := w.inflight[k]; r != nil {
+		r.canceled = true
+	}
 	w.mu.Unlock()
 }
 
@@ -112,6 +120,7 @@ func (w *warmer) next() (warmKey, *warmReq, time.Duration) {
 	}
 	if br != nil {
 		delete(w.pending, best)
+		w.inflight[best] = br
 	}
 	return best, br, wait
 }
@@ -134,8 +143,17 @@ func (w *warmer) loop() {
 			continue
 		}
 		cs, err := w.e.Candles.Candles(ctx, k.symbol, k.interval, r.n)
+		w.mu.Lock()
+		if w.inflight[k] == r {
+			delete(w.inflight, k)
+		}
+		canceled := r.canceled
+		w.mu.Unlock()
 		if ctx.Err() != nil {
 			return
+		}
+		if canceled {
+			continue
 		}
 		if err != nil {
 			w.e.log.Warn("warm-up fetch failed", "symbol", k.symbol, "interval", k.interval, "attempt", r.attempt+1, "err", err)

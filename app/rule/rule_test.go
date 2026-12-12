@@ -229,3 +229,46 @@ func TestMultiOutputIndicatorNeedsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnavailableIndicatorKeepsEdgeState(t *testing.T) {
+	r, err := Parse([]byte(`{"symbols":["EUR/USD"],"condition":{"left":{"indicator":{"name":"rsi","interval":"5min"}},"op":"lt","right":{"value":30}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := r.Indicators[0].Key
+	st := State{Fired: true, Prev: make([]uint8, 0)} // restored after a restart
+	warming := &fakeEnv{price: 1, ok: true, ind: map[string]float64{}}
+	if r.Step(warming, &st) || !st.Fired {
+		t.Fatal("while rsi warms up the restored Fired=true must stay")
+	}
+	if r.Step(&fakeEnv{price: 1, ok: true, ind: map[string]float64{key: 25}}, &st) {
+		t.Fatal("rsi is still below 30 after the warm-up: no second alert")
+	}
+
+	any, err := Parse([]byte(`{"symbols":["EUR/USD"],"condition":{"any":[{"left":{"indicator":{"name":"rsi","interval":"5min"}},"op":"lt","right":{"value":30}},{"left":{"price":{}},"op":"gt","right":{"value":2}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st = any.NewState()
+	if !any.Step(&fakeEnv{price: 3, ok: true, ind: map[string]float64{}}, &st) {
+		t.Fatal("any with a true branch is true even if another branch is unknown")
+	}
+	if any.Step(&fakeEnv{price: 1, ok: true, ind: map[string]float64{}}, &st) || !st.Fired {
+		t.Fatal("false price and unknown rsi: unknown, state kept")
+	}
+}
+
+func TestMissingFieldIsFalse(t *testing.T) {
+	r, err := Parse([]byte(`{"symbols":["SPY"],"condition":{"any":[{"left":{"field":"earnings.earnings.0.surprise_prc"},"op":"gt","right":{"value":0}},{"left":{"price":{}},"op":"gt","right":{"value":2}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.NewState()
+	if !r.Step(&fakeEnv{price: 3, ok: true}, &st) {
+		t.Fatal("price above 2: fires")
+	}
+	r.Step(&fakeEnv{price: 1, ok: true}, &st)
+	if st.Fired {
+		t.Fatal("a missing field is false, so the rule re-arms when the price drops")
+	}
+}

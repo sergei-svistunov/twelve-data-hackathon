@@ -21,56 +21,73 @@ func (r *Rule) NewState() State {
 // Step evaluates the condition on env and reports whether the rule fires now:
 // the condition is true and was false (or never seen) at the previous step.
 // Every comparison is evaluated, with no short-circuit, so crossing memory stays current.
+// While the outcome depends on an indicator that is not available yet (warm-up
+// after a restart), the edge state keeps its value: resetting a restored
+// Fired=true would make the rule fire a second time once the indicator is back.
 func (r *Rule) Step(env Env, st *State) (fire bool) {
-	now := r.Cond.eval(env, st)
+	now, known := r.Cond.eval(env, st)
+	if !known {
+		return false
+	}
 	fire = now && !st.Fired
 	st.Fired = now
 	return fire
 }
 
-// Truth evaluates the condition without touching edge state (for diagnostics).
+// Truth evaluates the condition without touching edge state; unknown is false.
 func (r *Rule) Truth(env Env) bool {
 	st := r.NewState()
-	return r.Cond.eval(env, &st)
+	now, known := r.Cond.eval(env, &st)
+	return now && known
 }
 
-func (g *Group) eval(env Env, st *State) bool {
-	if g.All {
-		res := true
-		for _, c := range g.Children {
-			if !c.eval(env, st) {
-				res = false
-			}
-		}
-		return res
-	}
-	res := false
+// eval of a group uses three-valued logic: all is false if any child is false,
+// any is true if any child is true; otherwise an unknown child makes it unknown.
+func (g *Group) eval(env Env, st *State) (bool, bool) {
+	decided, unknown := false, false
 	for _, c := range g.Children {
-		if c.eval(env, st) {
-			res = true
+		v, known := c.eval(env, st)
+		switch {
+		case !known:
+			unknown = true
+		case v != g.All:
+			decided = true
 		}
 	}
-	return res
+	if decided {
+		return !g.All, true
+	}
+	if unknown {
+		return false, false
+	}
+	return g.All, true
 }
 
-func (c *Compare) eval(env Env, st *State) bool {
+func (c *Compare) eval(env Env, st *State) (bool, bool) {
 	l, lok := c.Left.Eval(env)
 	r, rok := c.Right.Eval(env)
 	if !lok || !rok {
+		// An indicator without a value yet is unknown and leaves the crossing
+		// memory as it was; a missing field is false, as the task defines.
+		_, li := c.Left.(*Indicator)
+		_, ri := c.Right.(*Indicator)
+		if !lok && li || !rok && ri {
+			return false, false
+		}
 		if c.slot >= 0 {
 			st.Prev[c.slot] = relUnknown
 		}
-		return false
+		return false, true
 	}
 	switch c.Op {
 	case Gt:
-		return l > r
+		return l > r, true
 	case Gte:
-		return l >= r
+		return l >= r, true
 	case Lt:
-		return l < r
+		return l < r, true
 	case Lte:
-		return l <= r
+		return l <= r, true
 	}
 	rel := relEqual
 	if l < r {
@@ -81,7 +98,7 @@ func (c *Compare) eval(env Env, st *State) bool {
 	prev := st.Prev[c.slot]
 	st.Prev[c.slot] = rel
 	if c.Op == CrossesAbove {
-		return rel == relGreater && (prev == relLess || prev == relEqual)
+		return rel == relGreater && (prev == relLess || prev == relEqual), true
 	}
-	return rel == relLess && (prev == relGreater || prev == relEqual)
+	return rel == relLess && (prev == relGreater || prev == relEqual), true
 }

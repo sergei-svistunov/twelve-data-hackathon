@@ -45,7 +45,8 @@ func (o Op) crossing() bool { return o == CrossesAbove || o == CrossesBelow }
 
 // Node is a condition tree: *Group (all/any) or *Compare.
 type Node interface {
-	eval(env Env, st *State) bool
+	// eval reports the value and whether it is known.
+	eval(env Env, st *State) (bool, bool)
 }
 
 type Group struct {
