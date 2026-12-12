@@ -45,7 +45,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 - Build: `go build ./...`
 - Run: `go build -o events . && ./events serve` (API on :8080)
-- Deploy: `deploy/deploy.sh root@<server-ip>` → https://<server-ip>.sslip.io (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; DB at `/var/lib/events/events.db`)
+- Deploy: `deploy/deploy.sh root@<server-ip> <host>` → https://<host> (always pass the domain, the default `<ip>.sslip.io` would replace it) (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; DB at `/var/lib/events/events.db`)
 - Public evals: `python3 run_evals.py --url http://localhost:8080` from a checkout of twelvedata/hackathon-backend `evals/`
 - Test all: `go test ./...`
 - Single test: `go test ./internal/<pkg> -run '^TestName$' -v`
