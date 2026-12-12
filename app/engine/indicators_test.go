@@ -383,3 +383,17 @@ func TestWarmUpAdoptsTheAPIGrid(t *testing.T) {
 		t.Fatalf("closed %+v: the next candle closes at 20:30", closed)
 	}
 }
+
+func TestShorterWarmUpKeepsOlderHistory(t *testing.T) {
+	iv := newIvState("BTC/USD", "1min", 60)
+	var long, short []market.Candle
+	for k := range 5 {
+		long = append(long, market.Candle{TS: int64(k) * 60, Close: float64(k)})
+	}
+	short = append(short, long[3:]...)
+	iv.seed(long)
+	iv.seed(short)
+	if len(iv.hist) != 5 {
+		t.Fatalf("hist %+v: a later, shorter warm-up must not drop older candles", iv.hist)
+	}
+}

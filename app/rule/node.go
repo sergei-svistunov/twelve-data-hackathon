@@ -88,6 +88,11 @@ func (p *parser) node(raw json.RawMessage, path string, depth int) (Node, error)
 		if hasAny {
 			key = "any"
 		}
+		for k := range obj {
+			if k != key {
+				return nil, fmt.Errorf("%s: unexpected key %q in a group (only %q)", path, k, key)
+			}
+		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(obj[key], &items); err != nil || items == nil {
 			return nil, fmt.Errorf("%s.%s: must be an array of conditions", path, key)

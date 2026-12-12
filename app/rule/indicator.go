@@ -184,7 +184,14 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 			return nil, fmt.Errorf("%s.%v", path, err)
 		}
 	}
-	if outs := apiIndicators[ind.Name]; len(outs) > 0 {
+	switch outs := apiIndicators[ind.Name]; {
+	case len(outs) == 1:
+		// One line: output may name it (or the indicator), nothing else.
+		if ind.Output != "" && ind.Output != outs[0] && ind.Output != ind.Name {
+			return nil, fmt.Errorf("%s.output: %q is not a line of %s, which has one line (%s); omit output", path, ind.Output, ind.Name, outs[0])
+		}
+		ind.Output = ""
+	case len(outs) > 1:
 		if ind.Output == "" {
 			ind.Output = defaultOutput[ind.Name]
 		}

@@ -186,9 +186,14 @@ func (iv *ivState) seed(cs []market.Candle) {
 		}
 	}
 	merged := make([]closeRec, 0, len(cs)+len(iv.hist))
-	for _, c := range cs {
-		merged = append(merged, closeRec{c.TS, c.Close})
+	// A shorter warm-up arriving after a longer one must not cut the
+	// history back: keep what is older than the fetched candles.
+	for _, h := range iv.hist {
+		if len(cs) > 0 && h.ts < cs[0].TS {
+			merged = append(merged, h)
+		}
 	}
+	merged = append(merged, closesOf(cs)...)
 	for _, h := range iv.hist {
 		if h.ts > last {
 			merged = append(merged, h)
@@ -340,4 +345,12 @@ func (s *shard) correct(sym *symState, t *Tick) {
 	for _, iv := range sym.ivs {
 		iv.correct(ts, t.Price)
 	}
+}
+
+func closesOf(cs []market.Candle) []closeRec {
+	out := make([]closeRec, len(cs))
+	for i, c := range cs {
+		out[i] = closeRec{c.TS, c.Close}
+	}
+	return out
 }

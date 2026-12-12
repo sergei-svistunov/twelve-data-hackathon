@@ -308,3 +308,17 @@ func TestIndicatorCatalogue(t *testing.T) {
 		t.Fatalf("bbands default line: %q, want upper_band", r.Indicators[0].Output)
 	}
 }
+
+func TestOutputOfSingleLineIndicatorAndGroupKeys(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day","output":"foo"}},"op":"lt","right":{"value":30}}}`: `"foo" is not a line of rsi`,
+		`{"symbols":["AAPL"],"condition":{"all":[{"left":{"price":{}},"op":"gt","right":{"value":1}}],"not":{}}}`:                                `unexpected key "not" in a group`,
+	} {
+		if _, err := Parse([]byte(body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+	if _, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day","output":"rsi"}},"op":"lt","right":{"value":30}}}`)); err != nil {
+		t.Fatalf("naming the only line is fine: %v", err)
+	}
+}
