@@ -49,8 +49,6 @@ func NewStore() *Store {
 
 func (s *Store) NextID() uint64 { return s.next.Add(1) }
 
-const MaxRules = maxChunks*chunkSize - 1
-
 // Put reports false when the store is full.
 func (s *Store) Put(r *RuleInfo) bool {
 	ci := r.ID >> chunkBits
