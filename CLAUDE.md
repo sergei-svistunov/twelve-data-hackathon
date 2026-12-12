@@ -4,37 +4,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Context
 
-One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code fast over polish, abstractions, or long-term extensibility.
+One-day hackathon project (`TwelveDataHackathon`): the Twelve Data backend track, an alert engine. The task is `https://github.com/twelvedata/hackathon-backend` (README + `evals/`); read it before changing behavior. Levels are scored all-or-nothing, so each level either fully passes the public evals/hidden checks or counts for nothing.
+
+Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream indicators, scale, fundamentals, credit budget, UI, news). Core first by one agent, then parallel sub-agents on independent levels.
 
 ## Rules
 
-- **Performance is the top priority.** Minimize heap allocations (`sync.Pool`, avoid `fmt`/reflection/interface boxing on hot paths), and use atomics (`sync/atomic`) instead of mutexes.
-- **Batch work to minimize syscalls.** Use large `bufio` readers/writers, coalesce many frames/messages into one `Write`, and flush when the input buffer drains (`rd.Buffered() == 0`) rather than per item; hand work between goroutines in batches, not one item per channel send.
-- **Preallocate buffers and reuse them across calls.** Size slices/maps up front (`make(T, 0, n)`), keep scratch buffers in the owning struct and reset with `buf = buf[:0]`, and write APIs as `AppendX(dst []byte, …) []byte` / `Next(dst []T) []T` so callers supply the memory.
-- **Prefer single-owner goroutines over shared state.** Give each piece of mutable state one owning goroutine (sharded by key) that mutates it without locks; others send it work via channels or batches instead of sharing it.
-- **Avoid unnecessary memory copying.** Sub-slice input buffers instead of copying them, pass large structs by pointer, and avoid `string`↔`[]byte` conversions and `append` growth on hot paths. Use `unsafe` (e.g. `unsafe.String`/`unsafe.Slice`) where it avoids a copy, with a comment on why the aliasing is safe.
-- **Minimize heap objects to offload the GC.** Prefer flat arrays/slices of values and index-based links over pointer-linked objects and per-item allocations; pointer-free memory is never scanned.
-- **Benchmarks and pprof are mandatory.** Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`. The service exposes `net/http/pprof`. Claim a speedup only from a `benchstat` comparison, never a single run.
-- **Benchmark only on a free machine.** Several agents may work in this checkout at once. Before running benchmarks, check whether any other agent is running tests or benchmarks (list peer sessions and message them; `pgrep -fa 'go test|\.test'`). Wait until the machine is free, and tell the other agents when you start and finish, so their runs don't add noise to yours.
-- **Shared working tree.** Other agents may have uncommitted changes here: stage and commit by explicit path (never `git add -A` / `commit -a`), and never `git stash` or `git checkout` files you didn't change.
-- **Any dependency is allowed.** Pick third-party libraries (fast JSON, websocket, HTTP) whenever they beat the standard library.
+- **Correctness and extensibility first, performance on the tick hot path second.** Reviewers read the code; on equal points code quality decides, then latency. A new operand, operator, indicator or data source is added in one place without touching the rest. No "for the future" abstractions that do nothing today.
+- **Exactly-once.** An alert and the rule's new edge state are written in one SQLite transaction. `/eval/ticks` answers `200` only after all alerts are durable. WS and `/eval/ticks` ticks go through the same code path.
+- **Task conventions.** Layout `app/<domain>/{controller,service,repository,worker}`, `main.go` has no logic (cobra commands), `gin.New()` with an explicit middleware chain, `log/slog`, standard library before dependencies, tests use only `testing` (no testify, no mock generators). `go test -race`, `gofmt` and `golangci-lint` (default settings) must be clean.
+- **API for AI agents.** Consistent JSON, `400` reasons that say exactly what to fix, an OpenAPI description of the endpoints and rule schema.
+- **Hot path discipline (tick → rules for its symbol).** Index rules by symbol, no per-tick allocations where avoidable, atomics over mutexes, single-owner goroutines (sharded by symbol) for mutable state, batch syscalls and DB writes. Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`; claim a speedup only from a `benchstat` comparison. `net/http/pprof` stays exposed.
+- **Benchmark only on a free machine.** Several agents may work here at once. Before benchmarks check `pgrep -fa 'go test|\.test'`, wait until free, tell other agents when you start and finish.
+- **Shared working tree.** Other agents may have uncommitted changes: stage and commit by explicit path (never `git add -A` / `commit -a`), never `git stash` or `git checkout` files you didn't change.
+- **Dependencies** are fine when they clearly beat writing it ourselves (SQLite driver `modernc.org/sqlite`, gin, cobra, a WS client); otherwise stdlib.
+- **Secrets.** The Twelve Data API key and the eval token live in `.env` / environment (`TD_API_KEY`, `EVAL_TOKEN`), never in code, tests, commits or chat. `.env` is gitignored.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
-- **Commit directly to `main`.** No branches or PRs. Push only when the user asks — the submission is a public GitHub repository (deadline 19:30 Dubai), so keep secrets and per-user files out of history.
+- **Commit directly to `main`.** No branches or PRs. Push only when the user asks — the submission is a public GitHub repository, so keep secrets and per-user files out of history.
 - **No unnecessary comments in code.** Only comment non-obvious "why".
 
 ## Runtime tuning
 
-`GOGC` may be tuned; when comparing profiles or benchmarks, keep it the same across runs and state the value used. `GOMEMLIMIT` is not set yet — it will be decided once memory limits are known.
+`GOGC` may be tuned; when comparing profiles or benchmarks, keep it the same across runs and state the value used. `GOMEMLIMIT` is not set yet.
 
 ## Layout
 
-- `cmd/service/main.go` — wiring + flags: `-addr` (UI/API, `:8080`), `-pprof` (`localhost:6060`), `-feed` URL (repeatable), `-sub` subscribe msg (repeatable), `-sim N` in-process simulated feed.
-- `internal/engine` — sharded rule engine; each shard goroutine owns its symbols' state (no locks on tick path).
-- `internal/alerts` — per-user alert log with sequence numbers; clients resume with `since=seq` (exactly-once).
-- `internal/feed` — zero-alloc WS frame reader + price parser, `Sim` flood generator.
-- `internal/api` — REST + `/ws` alert stream + `/api/stats`; UI is embedded `internal/api/static/index.html`.
-- `internal/symbols` — symbol→ID registry, map `Cache` and array `Trie`; `testdata/td_symbols.txt.gz` is the real Twelve Data symbol list (196k).
-- `internal/stats` — lock-free latency histogram.
+Being rebuilt for the real task; the pre-task prototype (`internal/engine`, `internal/alerts`, `internal/api`, `cmd/service`) is replaced by `app/...` and `cmd/...`. Reused as-is: `internal/feed` (zero-alloc WS frame reader + price parser, `Sim` flood generator), `internal/num` (fast number parsing), `internal/symbols` (symbol registry; `testdata/td_symbols.txt.gz` is the real 196k symbol list), `internal/stats` (latency histogram).
 
 ## Commands
 
