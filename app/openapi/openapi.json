@@ -138,7 +138,7 @@
           "symbol": {"type": "string"},
           "triggered_at": {"type": "string", "format": "date-time", "description": "Time of the tick that fired the rule; for daily rules the candle date at 00:00 UTC; for news rules the publication time of the news item."},
           "detected_at": {"type": "string", "format": "date-time", "description": "When the engine detected and saved the alert."},
-          "values": {"type": "object", "description": "Operand values at the moment of firing."}
+          "values": {"type": "object", "description": "Operand values at the moment of firing. Alerts from the WebSocket feed also have received_at: the millisecond UTC time the tick arrived (the feed timestamp used for triggered_at is minute-aligned), so detected_at - received_at is the detection latency."}
         }
       }
     }

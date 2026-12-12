@@ -30,6 +30,13 @@ func TestTriggeredAtIsTickTimestamp(t *testing.T) {
 	got := map[string]time.Time{}
 	for _, a := range alertsOf(t, db) {
 		got[a.RuleID] = a.TriggeredAt
+		want, has := "", a.Values["received_at"] != nil
+		if a.RuleID == "ws" {
+			want = recv.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		if (want != "") != has || has && a.Values["received_at"] != want {
+			t.Fatalf("%s: values.received_at %v, want %q", a.RuleID, a.Values["received_at"], want)
+		}
 	}
 	if !got["ws"].Equal(minute) {
 		t.Fatalf("feed tick: triggered_at %v, want tick timestamp %v", got["ws"], minute)

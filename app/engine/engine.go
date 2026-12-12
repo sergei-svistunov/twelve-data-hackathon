@@ -567,14 +567,18 @@ func (s *shard) markDirty(sl *slot) {
 // cannot show up as detection latency.
 func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
 	at, det := t.TS.UTC(), time.Now()
+	values := map[string]any{"price": t.Price}
 	if !t.Recv.IsZero() {
 		if el := det.Sub(t.Recv); el >= 0 {
 			det = t.Recv.Add(el)
 		}
+		// The feed timestamp is minute-aligned; the receive time shows the
+		// real detection latency (detected_at - received_at).
+		values["received_at"] = t.Recv.UTC().Format(alert.TimeLayout)
 	}
 	return alert.Alert{
 		ID: alert.NewID(), UserID: sl.user, RuleID: sl.rule.ID, Symbol: sl.symbol,
-		TriggeredAt: at, DetectedAt: det.UTC(), Values: map[string]any{"price": t.Price},
+		TriggeredAt: at, DetectedAt: det.UTC(), Values: values,
 	}
 }
 
