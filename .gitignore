@@ -13,3 +13,6 @@ new.txt
 .claude/worktrees/
 events-*
 /dist/
+
+# Local agent notes with the server address; never commit
+/CLAUDE.local.md

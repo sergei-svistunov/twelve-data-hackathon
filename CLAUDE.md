@@ -18,7 +18,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - **Benchmark only on a free machine.** Several agents may work here at once. Before benchmarks check `pgrep -fa 'go test|\.test'`, wait until free, tell other agents when you start and finish.
 - **Shared working tree.** Other agents may have uncommitted changes: stage and commit by explicit path (never `git add -A` / `commit -a`), never `git stash` or `git checkout` files you didn't change.
 - **Dependencies** are fine when they clearly beat writing it ourselves (SQLite driver `modernc.org/sqlite`, gin, cobra, a WS client); otherwise stdlib.
-- **Secrets.** The Twelve Data API key lives in `.env` / environment (`TD_API_KEY`), never in code, tests, commits or chat. `.env` is gitignored.
+- **Secrets.** The Twelve Data API key lives in `.env` / environment (`TD_API_KEY`), never in code, tests, commits or chat. `.env` is gitignored. The server's IP and domain are private too: only in the gitignored `CLAUDE.local.md`, never in tracked files or commit messages.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
 - **Commit directly to `main`.** No branches or PRs. Push only when the user asks — the submission is a public GitHub repository, so keep secrets and per-user files out of history.
 - **No unnecessary comments in code.** Only comment non-obvious "why".
@@ -50,7 +50,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 - Build: `go build ./...`
 - Run: `go build -o events . && ./events serve` (API on :8080)
-- Deploy: `deploy/deploy.sh root@<server-ip> <host> [sqlite|journal]` builds and installs `dist/events_*.deb` → https://<host> (TLS by the engine itself via autocert, certs in `/var/lib/events/certs`; config in `/etc/events/env`; `WIPE=1` empties `/var/lib/events` except certs, needed to switch stores; production runs `--store journal` since 2026-12-12, journal in `/var/lib/events/journal`) (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; host hardening/tuning: `ssh root@<server-ip> 'bash -s' < deploy/host-setup.sh`)
+- Deploy: `deploy/deploy.sh root@<server-ip> <host> [sqlite|journal]` with the real address and domain from `CLAUDE.local.md` (gitignored) builds and installs `dist/events_*.deb` → https://<host> (TLS by the engine itself via autocert, certs in `/var/lib/events/certs`; config in `/etc/events/env`; `WIPE=1` empties `/var/lib/events` except certs, needed to switch stores; production runs `--store journal` since 2026-12-12, journal in `/var/lib/events/journal`) (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; host hardening/tuning: `ssh root@<server-ip> 'bash -s' < deploy/host-setup.sh`)
 - Public evals: `python3 run_evals.py --url http://localhost:8080` from a checkout of twelvedata/hackathon-backend `evals/`
 - Test all: `go test ./...`
 - Single test: `go test ./internal/<pkg> -run '^TestName$' -v`
