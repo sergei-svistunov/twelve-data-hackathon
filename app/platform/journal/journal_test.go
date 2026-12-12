@@ -66,6 +66,12 @@ func TestReplayAcrossSegmentsAndReopen(t *testing.T) {
 	if lsns[0] <= want[len(want)-1].lsn {
 		t.Fatalf("lsn %d does not grow after reopen", lsns[0])
 	}
+	for _, r := range append(want, rec{lsns[0], "after"}) {
+		p, err := j.ReadAt(r.lsn)
+		if err != nil || string(p) != r.p {
+			t.Fatalf("ReadAt(%d) = %q, %v; want %q", r.lsn, p, err, r.p)
+		}
+	}
 }
 
 func lastSegment(t *testing.T, dir string) string {

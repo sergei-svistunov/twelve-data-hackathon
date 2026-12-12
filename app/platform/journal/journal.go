@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -58,6 +59,12 @@ type Journal struct {
 	err   error
 	segs  int
 	bytes uint64
+
+	// readers are read-only handles of the segments for ReadAt, which runs
+	// concurrently with the writer.
+	rmu     sync.Mutex
+	bases   []uint64
+	readers map[uint64]*os.File
 }
 
 // Open locks dir against a second process, recovers the log and calls replay
@@ -166,6 +173,7 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		j.bytes = next
 	}
 	j.segs = len(bases)
+	j.bases = bases
 	if j.f == nil {
 		return j.create(0)
 	}
@@ -213,7 +221,54 @@ func (j *Journal) create(base uint64) error {
 	}
 	j.f, j.base, j.size = f, base, 0
 	j.segs++
+	j.rmu.Lock()
+	if n := len(j.bases); n == 0 || j.bases[n-1] != base {
+		j.bases = append(j.bases, base)
+	}
+	j.rmu.Unlock()
 	return nil
+}
+
+// ReadAt returns the payload of the record at lsn. It may be called from any
+// goroutine for a record that Append has returned.
+func (j *Journal) ReadAt(lsn uint64) ([]byte, error) {
+	j.rmu.Lock()
+	i, _ := slices.BinarySearch(j.bases, lsn+1)
+	if i == 0 {
+		j.rmu.Unlock()
+		return nil, fmt.Errorf("journal: no record at %d", lsn)
+	}
+	base := j.bases[i-1]
+	f := j.readers[base]
+	if f == nil {
+		var err error
+		if f, err = os.Open(filepath.Join(j.dir, segName(base))); err != nil {
+			j.rmu.Unlock()
+			return nil, err
+		}
+		if j.readers == nil {
+			j.readers = map[uint64]*os.File{}
+		}
+		j.readers[base] = f
+	}
+	j.rmu.Unlock()
+	var hdr [headerSize]byte
+	off := int64(lsn - base)
+	if _, err := f.ReadAt(hdr[:], off); err != nil {
+		return nil, fmt.Errorf("journal: record at %d: %w", lsn, err)
+	}
+	n := binary.LittleEndian.Uint32(hdr[:])
+	if n == 0 || int64(n) > int64(j.opts.MaxRecord) {
+		return nil, fmt.Errorf("journal: no record at %d", lsn)
+	}
+	p := make([]byte, n)
+	if _, err := f.ReadAt(p, off+headerSize); err != nil {
+		return nil, fmt.Errorf("journal: record at %d: %w", lsn, err)
+	}
+	if crc32.Checksum(p, crcTable) != binary.LittleEndian.Uint32(hdr[4:]) {
+		return nil, fmt.Errorf("journal: record at %d fails its checksum", lsn)
+	}
+	return p, nil
 }
 
 func syncDir(dir string) error {
@@ -321,6 +376,12 @@ func (j *Journal) Close() error {
 		err = j.f.Close()
 		j.f = nil
 	}
+	j.rmu.Lock()
+	for _, f := range j.readers {
+		_ = f.Close()
+	}
+	j.readers = nil
+	j.rmu.Unlock()
 	if j.lock != nil {
 		_ = j.lock.Close()
 		j.lock = nil

@@ -16,9 +16,13 @@ func sampleBatch() *Batch {
 	return &Batch{
 		Alerts: []alert.Alert{{ID: "a_1", UserID: "u", RuleID: "r_1", Symbol: "EVAL:X", TriggeredAt: at, DetectedAt: at.Add(time.Millisecond),
 			Values: map[string]any{"price": 1.5}}},
-		RuleStates:  []RuleState{{RuleID: "r_1", Symbol: "EVAL:X", State: rule.State{Fired: true, Prev: []uint8{1, 3}}}},
-		Symbols:     []SymbolTS{{Symbol: "EVAL:X", LastTS: at.UnixNano()}},
-		Candles:     []CandleRow{{Symbol: "EVAL:X", Interval: "1min", C: market.Candle{TS: 60, Open: 1, High: 2, Low: 0.5, Close: -1.25}}},
+		RuleStates: []RuleState{{RuleID: "r_1", Symbol: "EVAL:X", State: rule.State{Fired: true, Prev: []uint8{1, 3}}}},
+		Symbols:    []SymbolTS{{Symbol: "EVAL:X", LastTS: at.UnixNano()}},
+		Candles: []CandleRow{
+			{Symbol: "EVAL:X", Interval: "1min", C: market.Candle{TS: 60, Open: 1, High: 2, Low: 0.5, Close: -1.25}},
+			{Symbol: "EVAL:X", Interval: "5min", C: market.Candle{TS: 0, Open: 3, High: 2, Low: 0.25, Close: -1.25}},
+			{Symbol: "EVAL:Y", Interval: "1min", C: market.Candle{TS: -60, Open: 3, High: 2, Low: 0.25, Close: -1.25}},
+		},
 		Prunes:      []Prune{{Symbol: "EVAL:X", Interval: "1min", Before: -5}},
 		Daily:       []DailyState{{RuleID: "r_2", Symbol: "AAPL", LastDate: "2026-12-11"}},
 		News:        []NewsState{{RuleID: "r_3", Symbol: "MSFT", Seen: []string{"n1", "n2"}}},

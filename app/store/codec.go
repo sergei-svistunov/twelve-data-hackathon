@@ -10,8 +10,11 @@ import (
 	"events/app/rule"
 )
 
-// codecVersion is the first byte of every journal record.
-const codecVersion = 1
+// codecVersion is the first byte of every journal record. A record is the
+// version, a table of the distinct strings it uses (symbols, intervals, rule
+// ids repeat many times per batch), then the batch with strings as indexes
+// into that table.
+const codecVersion = 2
 
 // record is a decoded Batch. Alert values stay JSON, as in the SQLite store:
 // they are decoded only when a client reads them.
@@ -35,8 +38,7 @@ type alertRec struct {
 // encodeBatch appends the record of b to dst. It copies everything, so the
 // caller may reuse b's slices as soon as it returns.
 func encodeBatch(dst []byte, b *Batch) ([]byte, error) {
-	e := enc{dst}
-	e.byte(codecVersion)
+	e := enc{idx: map[string]int{}}
 	e.uint(len(b.Alerts))
 	for i := range b.Alerts {
 		a := &b.Alerts[i]
@@ -64,15 +66,29 @@ func encodeBatch(dst []byte, b *Batch) ([]byte, error) {
 		e.str(s.Symbol)
 		e.int(s.LastTS)
 	}
+	// The open candles of one symbol's intervals share most values (close
+	// always), so a candle holds its time as a delta and, behind a bit mask,
+	// only the prices that differ from the previous candle's.
 	e.uint(len(b.Candles))
+	var prev market.Candle
 	for _, c := range b.Candles {
 		e.str(c.Symbol)
 		e.str(c.Interval)
-		e.int(c.C.TS)
-		e.float(c.C.Open)
-		e.float(c.C.High)
-		e.float(c.C.Low)
-		e.float(c.C.Close)
+		e.int(c.C.TS - prev.TS)
+		cur, was := ohlc(c.C), ohlc(prev)
+		mask := byte(0)
+		for k := range cur {
+			if math.Float64bits(cur[k]) != math.Float64bits(was[k]) {
+				mask |= 1 << k
+			}
+		}
+		e.byte(mask)
+		for k := range cur {
+			if mask&(1<<k) != 0 {
+				e.float(cur[k])
+			}
+		}
+		prev = c.C
 	}
 	e.uint(len(b.Prunes))
 	for _, p := range b.Prunes {
@@ -99,7 +115,13 @@ func encodeBatch(dst []byte, b *Batch) ([]byte, error) {
 	for _, id := range b.DeleteRules {
 		e.str(id)
 	}
-	return e.b, nil
+	head := enc{b: append(dst, codecVersion)}
+	head.uint(len(e.strs))
+	for _, s := range e.strs {
+		head.uint(len(s))
+		head.b = append(head.b, s...)
+	}
+	return append(head.b, e.b...), nil
 }
 
 var errCorrupt = errors.New("store: corrupt journal record")
@@ -110,6 +132,10 @@ func decodeRecord(p []byte) (*record, error) {
 	d := dec{b: p}
 	if d.byte() != codecVersion {
 		return nil, errors.New("store: unknown journal record version")
+	}
+	d.strs = make([]string, d.count(1))
+	for i := range d.strs {
+		d.strs[i] = string(d.raw())
 	}
 	r := &record{}
 	r.Alerts = make([]alertRec, d.count(8))
@@ -129,11 +155,24 @@ func decodeRecord(p []byte) (*record, error) {
 	for i := range r.Symbols {
 		r.Symbols[i] = SymbolTS{Symbol: d.str(), LastTS: d.int()}
 	}
-	r.Candles = make([]CandleRow, d.count(35))
+	r.Candles = make([]CandleRow, d.count(4))
+	var prev market.Candle
 	for i := range r.Candles {
 		c := &r.Candles[i]
 		c.Symbol, c.Interval = d.str(), d.str()
-		c.C = market.Candle{TS: d.int(), Open: d.float(), High: d.float(), Low: d.float(), Close: d.float()}
+		ts := prev.TS + d.int()
+		v := ohlc(prev)
+		mask := d.byte()
+		if mask > 0x0f {
+			d.fail()
+		}
+		for k := range v {
+			if mask&(1<<k) != 0 {
+				v[k] = d.float()
+			}
+		}
+		c.C = market.Candle{TS: ts, Open: v[0], High: v[1], Low: v[2], Close: v[3]}
+		prev = c.C
 	}
 	r.Prunes = make([]Prune, d.count(3))
 	for i := range r.Prunes {
@@ -162,7 +201,13 @@ func decodeRecord(p []byte) (*record, error) {
 	return r, nil
 }
 
-type enc struct{ b []byte }
+func ohlc(c market.Candle) [4]float64 { return [4]float64{c.Open, c.High, c.Low, c.Close} }
+
+type enc struct {
+	b    []byte
+	strs []string
+	idx  map[string]int
+}
 
 func (e *enc) byte(v byte) { e.b = append(e.b, v) }
 func (e *enc) uint(v int)  { e.b = binary.AppendUvarint(e.b, uint64(v)) }
@@ -170,7 +215,15 @@ func (e *enc) int(v int64) { e.b = binary.AppendVarint(e.b, v) }
 func (e *enc) float(v float64) {
 	e.b = binary.LittleEndian.AppendUint64(e.b, math.Float64bits(v))
 }
-func (e *enc) str(s string) { e.uint(len(s)); e.b = append(e.b, s...) }
+func (e *enc) str(s string) {
+	i, ok := e.idx[s]
+	if !ok {
+		i = len(e.strs)
+		e.idx[s] = i
+		e.strs = append(e.strs, s)
+	}
+	e.uint(i)
+}
 func (e *enc) bytes(s []byte) {
 	e.uint(len(s))
 	e.b = append(e.b, s...)
@@ -186,8 +239,9 @@ func (e *enc) bool(v bool) {
 // dec reads a record; after the first error every read returns zero values
 // and bad is set.
 type dec struct {
-	b   []byte
-	bad bool
+	b    []byte
+	strs []string
+	bad  bool
 }
 
 func (d *dec) fail() { d.bad, d.b = true, nil }
@@ -253,7 +307,14 @@ func (d *dec) raw() []byte {
 	return v
 }
 
-func (d *dec) str() string { return string(d.raw()) }
+func (d *dec) str() string {
+	i := d.uint()
+	if i >= uint64(len(d.strs)) {
+		d.fail()
+		return ""
+	}
+	return d.strs[i]
+}
 
 func (d *dec) bytes() []byte {
 	v := d.raw()

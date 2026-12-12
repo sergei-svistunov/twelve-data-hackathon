@@ -28,11 +28,12 @@ type JournalOptions struct {
 }
 
 // Journal is a Store that appends each Batch as one record to an
-// append-only journal and keeps the state in memory. One writer goroutine
-// appends the records queued since its last write with a single fsync (group
-// commit), applies them, then acknowledges them, so an acknowledged batch is
-// durable and visible. Startup replays the whole journal through the same
-// apply.
+// append-only journal and keeps the state in memory; alerts stay in the
+// journal and memory holds only where they are (24 bytes per alert). One
+// writer goroutine appends the records queued since its last write with a
+// single fsync (group commit), applies them, then acknowledges them, so an
+// acknowledged batch is durable and visible. Startup replays the whole
+// journal through the same apply.
 type Journal struct {
 	j      *journal.Journal
 	reqs   chan *jreq
@@ -61,7 +62,14 @@ type memState struct {
 	candles map[pair][]market.Candle // ascending by TS
 	daily   map[pair]string
 	news    map[pair][]string
-	alerts  map[string][]alertRec // per user, in commit order
+	alerts  map[string][]alertRef // per user, in commit order
+}
+
+// alertRef locates an alert: record LSN and index in the record's alerts.
+type alertRef struct {
+	det int64
+	lsn uint64
+	idx uint32
 }
 
 // maxGroup bounds the records written with one fsync.
@@ -72,7 +80,7 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 		reqs: make(chan *jreq, maxGroup), stop: make(chan struct{}), done: make(chan struct{}), onFail: opts.OnFail,
 		mem: memState{
 			rules: map[pair]rule.State{}, symbols: map[string]int64{}, candles: map[pair][]market.Candle{},
-			daily: map[pair]string{}, news: map[pair][]string{}, alerts: map[string][]alertRec{},
+			daily: map[pair]string{}, news: map[pair][]string{}, alerts: map[string][]alertRef{},
 		},
 	}
 	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize}, func(lsn uint64, p []byte) error {
@@ -80,7 +88,7 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 		if err != nil {
 			return fmt.Errorf("journal record at %d: %w", lsn, err)
 		}
-		s.mem.apply(r)
+		s.mem.apply(r, lsn)
 		return nil
 	})
 	if err != nil {
@@ -152,8 +160,9 @@ func (s *Journal) writer() {
 			payloads = append(payloads, r.payload)
 		}
 		err := s.failed()
+		var lsns []uint64
 		if err == nil {
-			if _, _, err = s.j.Append(payloads); err != nil {
+			if lsns, _, err = s.j.Append(payloads); err != nil {
 				s.fail(err)
 			}
 			s.stat()
@@ -168,8 +177,8 @@ func (s *Journal) writer() {
 			}
 			if err == nil {
 				s.mu.Lock()
-				for _, r := range recs {
-					s.mem.apply(r)
+				for i, r := range recs {
+					s.mem.apply(r, lsns[i])
 				}
 				s.mu.Unlock()
 			}
@@ -200,7 +209,7 @@ func (s *Journal) fail(err error) {
 }
 
 // apply is the one state transition, for live commits and for replay.
-func (m *memState) apply(r *record) {
+func (m *memState) apply(r *record, lsn uint64) {
 	for _, id := range r.DeleteRules {
 		for k := range m.rules {
 			if k.a == id {
@@ -218,8 +227,8 @@ func (m *memState) apply(r *record) {
 			}
 		}
 	}
-	for _, a := range r.Alerts {
-		m.alerts[a.User] = append(m.alerts[a.User], a)
+	for i, a := range r.Alerts {
+		m.alerts[a.User] = append(m.alerts[a.User], alertRef{det: a.Det, lsn: lsn, idx: uint32(i)})
 	}
 	for _, st := range r.RuleStates {
 		m.rules[pair{st.RuleID, st.Symbol}] = st.State
@@ -238,7 +247,7 @@ func (m *memState) apply(r *record) {
 		if i == len(cs) {
 			delete(m.candles, k)
 		} else if i > 0 {
-			m.candles[k] = slices.Clone(cs[i:])
+			m.candles[k] = cs[:copy(cs, cs[i:])]
 		}
 	}
 	for _, d := range r.Daily {
@@ -293,17 +302,34 @@ func (s *Journal) Candles(_ context.Context, symbol, interval string, n int) ([]
 func (s *Journal) AlertsSince(_ context.Context, user string, since time.Time) ([]alert.Alert, error) {
 	from := since.UnixNano()
 	s.mu.RLock()
-	var recs []alertRec
+	var refs []alertRef
 	for _, a := range s.mem.alerts[user] {
-		if a.Det >= from {
-			recs = append(recs, a)
+		if a.det >= from {
+			refs = append(refs, a)
 		}
 	}
 	s.mu.RUnlock()
 	// Commit order breaks ties: the per-user list is in commit order.
-	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Det < recs[j].Det })
-	out := make([]alert.Alert, len(recs))
-	for i, a := range recs {
+	sort.SliceStable(refs, func(i, j int) bool { return refs[i].det < refs[j].det })
+	out := make([]alert.Alert, len(refs))
+	// Alerts of one record are adjacent, so one decoded record is enough.
+	var r *record
+	var rlsn uint64
+	for i, ref := range refs {
+		if r == nil || rlsn != ref.lsn {
+			p, err := s.j.ReadAt(ref.lsn)
+			if err != nil {
+				return nil, err
+			}
+			if r, err = decodeRecord(p); err != nil {
+				return nil, err
+			}
+			rlsn = ref.lsn
+		}
+		if int(ref.idx) >= len(r.Alerts) {
+			return nil, fmt.Errorf("store: journal record at %d has no alert %d", ref.lsn, ref.idx)
+		}
+		a := r.Alerts[ref.idx]
 		out[i] = alert.Alert{ID: a.ID, UserID: a.User, RuleID: a.Rule, Symbol: a.Symbol,
 			TriggeredAt: time.Unix(0, a.Trig).UTC(), DetectedAt: time.Unix(0, a.Det).UTC()}
 		_ = json.Unmarshal(a.Vals, &out[i].Values)
