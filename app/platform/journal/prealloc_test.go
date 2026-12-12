@@ -126,3 +126,38 @@ func TestPreallocatedCorruptionBeforeIntactRecordRefusesToStart(t *testing.T) {
 		t.Fatal("corruption before an intact record must refuse to start, not truncate it")
 	}
 }
+
+func TestDeferredSync(t *testing.T) {
+	for _, prealloc := range []bool{false, true} {
+		dir := t.TempDir()
+		opts := Options{SegmentSize: 256, Preallocate: prealloc, DeferSync: true}
+		j, _ := openAll(t, dir, opts)
+		var want []string
+		for i := range 30 {
+			p := fmt.Sprintf("deferred-%03d", i)
+			lsn := appendAll(t, j, p)[0]
+			want = append(want, p)
+			// A record is readable as soon as Append returns, synced or not.
+			if b, err := j.ReadAt(lsn); err != nil || string(b) != p {
+				t.Fatalf("ReadAt(%d) = %q, %v", lsn, b, err)
+			}
+			if i%7 == 0 {
+				if err := j.Sync(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := j.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, got := openAll(t, dir, opts)
+		if len(got) != len(want) {
+			t.Fatalf("prealloc=%v: replayed %d records, want %d", prealloc, len(got), len(want))
+		}
+		for i := range want {
+			if got[i].p != want[i] {
+				t.Fatalf("record %d: %q, want %q", i, got[i].p, want[i])
+			}
+		}
+	}
+}

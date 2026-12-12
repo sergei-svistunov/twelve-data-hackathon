@@ -23,6 +23,12 @@ type JournalOptions struct {
 	SegmentSize int64
 	// Preallocate zero-fills each new segment so appends sync data only.
 	Preallocate bool
+	// SyncEvery, when positive, acknowledges a commit once it is written and
+	// syncs in the background at this interval. A commit then survives the
+	// death of the process (kill -9) as before, but the last interval of
+	// acknowledged commits can be lost on power failure. Zero syncs before
+	// every acknowledgement.
+	SyncEvery time.Duration
 	// OnFail is called once when a write or sync fails. The journal then
 	// refuses every commit: what reached the disk is unknown, so the process
 	// should stop and recover on restart.
@@ -111,7 +117,7 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 		},
 	}
 	var replay decoder
-	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize, Preallocate: opts.Preallocate}, func(lsn uint64, p []byte) error {
+	j, err := journal.Open(opts.Dir, journal.Options{SegmentSize: opts.SegmentSize, Preallocate: opts.Preallocate, DeferSync: opts.SyncEvery > 0}, func(lsn uint64, p []byte) error {
 		r, err := replay.decode(p, false)
 		if err != nil {
 			return fmt.Errorf("journal record at %d: %w", lsn, err)
@@ -127,7 +133,7 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 	// Replay leaves hundreds of MB of garbage per GB of journal; hand it back
 	// now instead of carrying it as RSS.
 	debug.FreeOSMemory()
-	go s.writer()
+	go s.writer(opts.SyncEvery)
 	return s, nil
 }
 
@@ -183,14 +189,27 @@ func (s *Journal) stat() {
 	s.segs.Store(int64(n))
 }
 
-func (s *Journal) writer() {
+func (s *Journal) writer(syncEvery time.Duration) {
 	defer close(s.done)
 	group := make([]*jreq, 0, maxGroup)
 	payloads := make([][]byte, 0, maxGroup)
+	var syncTick <-chan time.Time
+	if syncEvery > 0 {
+		t := time.NewTicker(syncEvery)
+		defer t.Stop()
+		syncTick = t.C
+	}
 	for {
 		select {
 		case r := <-s.reqs:
 			group = append(group[:0], r)
+		case <-syncTick:
+			if s.failed() == nil {
+				if err := s.j.Sync(); err != nil {
+					s.fail(err)
+				}
+			}
+			continue
 		case <-s.stop:
 			return
 		}

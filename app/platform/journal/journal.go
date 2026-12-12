@@ -53,6 +53,11 @@ type Options struct {
 	// sync after each append has no file metadata to commit, only the data.
 	// The zeros after the last record read as the end of the log.
 	Preallocate bool
+	// DeferSync makes Append return after the write without syncing; the
+	// caller calls Sync on its own schedule. Written records are in the
+	// kernel and survive the death of the process, but those since the last
+	// Sync are lost on power failure or a kernel crash.
+	DeferSync bool
 }
 
 type Journal struct {
@@ -63,6 +68,7 @@ type Journal struct {
 	base  uint64 // LSN of the open segment's first byte
 	size  int64  // bytes in the open segment
 	buf   []byte
+	dirty bool // records written since the last sync
 	err   error
 	segs  int
 	bytes uint64
@@ -466,10 +472,29 @@ func (j *Journal) Append(records [][]byte) (lsns []uint64, sealed bool, err erro
 	if err := j.flush(); err != nil {
 		return nil, false, j.fail(err)
 	}
+	if j.opts.DeferSync {
+		j.dirty = true
+		return lsns, sealed, nil
+	}
 	if err := datasync(j.f); err != nil {
 		return nil, false, j.fail(err)
 	}
 	return lsns, sealed, nil
+}
+
+// Sync makes the records appended with DeferSync durable.
+func (j *Journal) Sync() error {
+	if j.err != nil {
+		return j.err
+	}
+	if !j.dirty {
+		return nil
+	}
+	if err := datasync(j.f); err != nil {
+		return j.fail(err)
+	}
+	j.dirty = false
+	return nil
 }
 
 func (j *Journal) flush() error {
@@ -501,6 +526,7 @@ func (j *Journal) seal() error {
 	if err := j.f.Close(); err != nil {
 		return err
 	}
+	j.dirty = false
 	return j.create(j.base + uint64(j.size))
 }
 
@@ -550,7 +576,12 @@ func noRecords(path string) (bool, error) {
 func (j *Journal) Close() error {
 	var err error
 	if j.f != nil {
-		err = j.f.Close()
+		if j.dirty && j.err == nil {
+			err = datasync(j.f)
+		}
+		if e := j.f.Close(); err == nil {
+			err = e
+		}
 		j.f = nil
 	}
 	j.rmu.Lock()
