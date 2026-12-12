@@ -9,3 +9,4 @@ new.txt
 *.db-wal
 *.db-shm
 /events
+.claude/worktrees/
