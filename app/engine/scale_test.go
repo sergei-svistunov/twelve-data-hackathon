@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestTriggeredAtIsTickTimestamp(t *testing.T) {
+func TestTriggeredAtIsArrivalForFeedAndTimestampForEval(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
 	defer func() { _ = db.Close() }()
 	defer e.Stop()
@@ -31,16 +31,9 @@ func TestTriggeredAtIsTickTimestamp(t *testing.T) {
 	got := map[string]time.Time{}
 	for _, a := range alertsOf(t, db) {
 		got[a.RuleID] = a.TriggeredAt
-		want, has := "", a.Values["received_at"] != nil
-		if a.RuleID == "ws" {
-			want = recv.UTC().Format("2006-01-02T15:04:05.000Z")
-		}
-		if (want != "") != has || has && a.Values["received_at"] != want {
-			t.Fatalf("%s: values.received_at %v, want %q", a.RuleID, a.Values["received_at"], want)
-		}
 	}
-	if !got["ws"].Equal(minute) {
-		t.Fatalf("feed tick: triggered_at %v, want tick timestamp %v", got["ws"], minute)
+	if want := recv.Truncate(time.Millisecond); !got["ws"].Equal(want) {
+		t.Fatalf("feed tick: triggered_at %v, want the arrival time %v", got["ws"], want)
 	}
 	if !got["ev"].Equal(evalTS) {
 		t.Fatalf("eval tick: triggered_at %v, want tick timestamp %v", got["ev"], evalTS)
@@ -215,5 +208,35 @@ func TestSymbolMatchIgnoresCaseButAlertKeepsSpelling(t *testing.T) {
 	}
 	if !got["eur/usd"] || !got["SUPERf/USD"] || len(got) != 2 {
 		t.Fatalf("alerts for %v, want eur/usd and SUPERf/USD as the rule spells them", got)
+	}
+}
+
+func TestOlderMinuteFeedEventCorrectsClosedCandle(t *testing.T) {
+	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	e.AddRule("u1", mustRule(t, repo, "ind", `{"symbols":["BTC/USD"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min","time_period":1}},"op":"gt","right":{"value":4}}}`), nil)
+	e.AddRule("u1", mustRule(t, repo, "px", `{"symbols":["BTC/USD"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":4}}}`), nil)
+	e.Sync()
+	feed := func(sec int, p float64) {
+		tk := tick("BTC/USD", p, sec)
+		tk.Recv = time.Now()
+		if err := e.Ingest([]Tick{tk}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed(0, 1)  // minute 0
+	feed(60, 2) // minute 1 closes minute 0 at 1: sma 1
+	feed(0, 5)  // late event for minute 0: its close becomes 5, but it is not a price
+	if n := len(alertsOf(t, db)); n != 0 {
+		t.Fatalf("a correction must not evaluate rules: %d alerts", n)
+	}
+	feed(60, 2) // next event: sma over the corrected close is 5 > 4
+	got := map[string]int{}
+	for _, a := range alertsOf(t, db) {
+		got[a.RuleID]++
+	}
+	if got["ind"] != 1 || got["px"] != 0 {
+		t.Fatalf("alerts %v: want the indicator rule only, from the corrected close", got)
 	}
 }

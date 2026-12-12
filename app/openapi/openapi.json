@@ -126,7 +126,7 @@
           "name": {"type": "string", "example": "rsi", "description": "Any Twelve Data indicator on daily rules. Stream rules support sma, ema, rsi, macd, bbands, roc."},
           "interval": {"type": "string", "enum": ["1min", "5min", "15min", "30min", "45min", "1h", "2h", "4h", "1day", "1week", "1month"], "description": "Intraday intervals make a stream rule, 1day or longer a daily rule."},
           "time_period": {"type": "integer", "minimum": 1, "maximum": 5000},
-          "output": {"type": "string", "description": "For multi-output indicators: macd -> macd | macd_signal | macd_hist (default macd); bbands -> upper_band | middle_band | lower_band (default middle_band)."}
+          "output": {"type": "string", "description": "For multi-output indicators: macd -> macd | macd_signal | macd_hist (default macd); bbands -> upper_band | middle_band | lower_band (default upper_band, the first line, as the task specifies)."}
         }
       },
       "Alert": {
@@ -136,9 +136,9 @@
           "alert_id": {"type": "string"},
           "rule_id": {"type": "string"},
           "symbol": {"type": "string"},
-          "triggered_at": {"type": "string", "format": "date-time", "description": "Time of the tick that fired the rule; for daily rules the candle date at 00:00 UTC; for news rules the publication time of the news item."},
+          "triggered_at": {"type": "string", "format": "date-time", "description": "When the price that fired the rule arrived (WebSocket events: arrival time; /eval/ticks: the tick timestamp); for daily rules the candle date at 00:00 UTC; for news rules the publication time of the news item."},
           "detected_at": {"type": "string", "format": "date-time", "description": "When the engine detected and saved the alert."},
-          "values": {"type": "object", "description": "Operand values at the moment of firing. Alerts from the WebSocket feed also have received_at: the millisecond UTC time the tick arrived (the feed timestamp used for triggered_at is minute-aligned), so detected_at - received_at is the detection latency."}
+          "values": {"type": "object", "description": "Operand values at the moment of firing."}
         }
       }
     }

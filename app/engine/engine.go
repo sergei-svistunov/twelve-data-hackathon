@@ -25,8 +25,8 @@ type Tick struct {
 	Price  float64
 	// TS is the market time of the tick; candles are bucketed by it.
 	TS time.Time
-	// Recv, when set, is when the tick reached the service; detected_at is
-	// measured from it on the monotonic clock.
+	// Recv, when set, is when a feed event arrived: the alert's triggered_at,
+	// and the start of the monotonic latency measurement.
 	Recv time.Time
 }
 
@@ -335,9 +335,15 @@ type symState struct {
 	// /eval/ticks can reject out-of-order ticks after a restart.
 	lastTS  int64
 	tsDirty bool
+	// feedMin is the latest minute the feed has stamped an event with.
+	feedMin int64
 }
 
 func (s *symState) Price() (float64, bool) { return s.price, s.hasPrice }
+
+// Warming: a real symbol's missing indicator still has a /time_series warm-up
+// coming; an EVAL: symbol's has none, so its comparisons are plainly false.
+func (s *symState) Warming() bool { return !persisted(s.symbol) }
 
 // Indicator is the value on the latest closed candle; it changes only when a candle closes.
 func (s *symState) Indicator(ind *rule.Indicator) (float64, bool) {
@@ -514,6 +520,17 @@ func (s *shard) ticks(ticks []Tick) {
 			s.e.evalSyms.Add(1)
 			sym = s.symbol(t.Symbol)
 		}
+		// A feed event stamped with an older minute than one already seen
+		// is a correction to a closed candle's close, not a new price
+		// (organizers, 2026-12-12): it moves the indicators, not the rules.
+		if !t.Recv.IsZero() {
+			m := market.Bucket(t.TS.Unix(), 60)
+			if m < sym.feedMin {
+				s.correct(sym, t)
+				continue
+			}
+			sym.feedMin = m
+		}
 		if persisted(sym.symbol) {
 			sym.lastTS = t.TS.UnixNano()
 			if !sym.tsDirty {
@@ -550,8 +567,10 @@ func (s *shard) advance(sym *symState, t *Tick) {
 	ts := t.TS.Unix()
 	for _, iv := range sym.ivs {
 		if closed, ok := iv.builder.Update(ts, t.Price); ok {
+			iv.closedLast = iv.lastTick
 			iv.onClose(closed)
 		}
+		iv.lastTick = ts
 		if iv.persist && !iv.dirty {
 			iv.dirty = true
 			s.dirtyIvs = append(s.dirtyIvs, iv)
@@ -566,24 +585,23 @@ func (s *shard) markDirty(sl *slot) {
 	}
 }
 
-// alertFor builds the alert of a firing slot. triggered_at is the tick's own
-// timestamp, as the task requires. For feed ticks detected_at is the receive
-// time plus the monotonic time since receipt, so a step of the wall clock
-// cannot show up as detection latency.
+// alertFor builds the alert of a firing slot. For feed ticks triggered_at is
+// the moment the event arrived: the WebSocket timestamp is the minute the price
+// belongs to, not the moment of the price (organizers, 2026-12-12), and latency
+// is measured from arrival. detected_at is that moment plus the monotonic time
+// since, so a step of the wall clock cannot show up as latency. EVAL: ticks
+// keep their own timestamp.
 func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
 	at, det := t.TS.UTC(), time.Now()
-	values := map[string]any{"price": t.Price}
 	if !t.Recv.IsZero() {
+		at = t.Recv.UTC().Truncate(time.Millisecond)
 		if el := det.Sub(t.Recv); el >= 0 {
-			det = t.Recv.Add(el)
+			det = at.Add(el)
 		}
-		// The feed timestamp is minute-aligned; the receive time shows the
-		// real detection latency (detected_at - received_at).
-		values["received_at"] = t.Recv.UTC().Format(alert.TimeLayout)
 	}
 	return alert.Alert{
 		ID: alert.NewID(), UserID: sl.user, RuleID: sl.rule.ID, Symbol: sl.symbol,
-		TriggeredAt: at, DetectedAt: det.UTC(), Values: values,
+		TriggeredAt: at, DetectedAt: det.UTC(), Values: map[string]any{"price": t.Price},
 	}
 }
 

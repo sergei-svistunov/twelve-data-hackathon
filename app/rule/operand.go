@@ -16,6 +16,15 @@ type Env interface {
 	Field(path string) (float64, bool)
 }
 
+// WarmingEnv is an Env whose missing indicator values may still arrive from a
+// history fetch (real symbols after a restart). There a comparison with a
+// missing indicator is unknown and leaves the edge state alone; elsewhere
+// (EVAL: symbols, which have no history source) it is false, as the task says.
+type WarmingEnv interface {
+	Env
+	Warming() bool
+}
+
 // Operand is one side of a comparison. A new operand kind is a new type that
 // implements Operand plus one entry in operandParsers.
 type Operand interface {

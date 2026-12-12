@@ -237,7 +237,7 @@ func TestUnavailableIndicatorKeepsEdgeState(t *testing.T) {
 	}
 	key := r.Indicators[0].Key
 	st := State{Fired: true, Prev: make([]uint8, 0)} // restored after a restart
-	warming := &fakeEnv{price: 1, ok: true, ind: map[string]float64{}}
+	warming := &warmEnv{fakeEnv{price: 1, ok: true, ind: map[string]float64{}}}
 	if r.Step(warming, &st) || !st.Fired {
 		t.Fatal("while rsi warms up the restored Fired=true must stay")
 	}
@@ -250,11 +250,15 @@ func TestUnavailableIndicatorKeepsEdgeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = any.NewState()
-	if !any.Step(&fakeEnv{price: 3, ok: true, ind: map[string]float64{}}, &st) {
+	if !any.Step(&warmEnv{fakeEnv{price: 3, ok: true, ind: map[string]float64{}}}, &st) {
 		t.Fatal("any with a true branch is true even if another branch is unknown")
 	}
-	if any.Step(&fakeEnv{price: 1, ok: true, ind: map[string]float64{}}, &st) || !st.Fired {
+	if any.Step(&warmEnv{fakeEnv{price: 1, ok: true, ind: map[string]float64{}}}, &st) || !st.Fired {
 		t.Fatal("false price and unknown rsi: unknown, state kept")
+	}
+	// Without a warm-up source (EVAL:) a missing indicator is false: the rule re-arms.
+	if any.Step(&fakeEnv{price: 1, ok: true, ind: map[string]float64{}}, &st) || st.Fired {
+		t.Fatal("no warm-up coming: the comparison is false and Fired resets")
 	}
 }
 
@@ -272,3 +276,7 @@ func TestMissingFieldIsFalse(t *testing.T) {
 		t.Fatal("a missing field is false, so the rule re-arms when the price drops")
 	}
 }
+
+type warmEnv struct{ fakeEnv }
+
+func (*warmEnv) Warming() bool { return true }

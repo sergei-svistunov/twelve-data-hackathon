@@ -21,9 +21,9 @@ func (r *Rule) NewState() State {
 // Step evaluates the condition on env and reports whether the rule fires now:
 // the condition is true and was false (or never seen) at the previous step.
 // Every comparison is evaluated, with no short-circuit, so crossing memory stays current.
-// While the outcome depends on an indicator that is not available yet (warm-up
-// after a restart), the edge state keeps its value: resetting a restored
-// Fired=true would make the rule fire a second time once the indicator is back.
+// While the outcome depends on an indicator whose history is still loading
+// (WarmingEnv: a real symbol after a restart), the edge state keeps its value:
+// resetting a restored Fired=true would fire a second time once it is back.
 func (r *Rule) Step(env Env, st *State) (fire bool) {
 	now, known := r.Cond.eval(env, st)
 	if !known {
@@ -67,11 +67,12 @@ func (c *Compare) eval(env Env, st *State) (bool, bool) {
 	l, lok := c.Left.Eval(env)
 	r, rok := c.Right.Eval(env)
 	if !lok || !rok {
-		// An indicator without a value yet is unknown and leaves the crossing
-		// memory as it was; a missing field is false, as the task defines.
+		// A missing indicator is unknown while its history may still arrive
+		// (WarmingEnv) and leaves the crossing memory as it was; otherwise it
+		// is false, like a missing field.
 		_, li := c.Left.(*Indicator)
 		_, ri := c.Right.(*Indicator)
-		if !lok && li || !rok && ri {
+		if w, ok := env.(WarmingEnv); ok && w.Warming() && (!lok && li || !rok && ri) {
 			return false, false
 		}
 		if c.slot >= 0 {

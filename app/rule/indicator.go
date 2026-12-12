@@ -77,7 +77,8 @@ var defaultParams = map[string]map[string]float64{
 	"macd":   {"fast_period": 12, "slow_period": 26, "signal_period": 9},
 }
 
-var defaultOutput = map[string]string{"macd": "macd", "bbands": "middle_band"}
+// defaultOutput is the first line of the API response, as the task specifies.
+var defaultOutput = map[string]string{"macd": "macd", "bbands": "upper_band"}
 
 // multiOutput are API indicators that return several series and no default;
 // without "output" a daily rule could never pick one.

@@ -75,6 +75,10 @@ type ivState struct {
 	pruneBefore int64
 
 	warmN int
+	// lastTick is the time of the latest tick applied; closedLast the time of
+	// the last tick in the latest closed candle, which a correction must not
+	// predate.
+	lastTick, closedLast int64
 }
 
 func newIvState(symbol, interval string, secs int64) *ivState {
@@ -139,6 +143,24 @@ func (iv *ivState) onClose(c market.Candle) {
 			e.refresh()
 		}
 	}
+}
+
+// correct replaces the close of the latest closed candle when a late feed event
+// belongs to it and is not older than the tick that set that close, then
+// rebuilds the indicators from the corrected history.
+func (iv *ivState) correct(ts int64, price float64) bool {
+	n := len(iv.hist)
+	if n == 0 || market.Bucket(ts, iv.secs) != iv.hist[n-1].ts || market.Bucket(ts, 60) < market.Bucket(iv.closedLast, 60) {
+		return false
+	}
+	iv.hist[n-1].close = price
+	for _, e := range iv.calcs {
+		if c, err := market.New(e.ind.Name, market.Params(e.ind.Params)); err == nil {
+			e.calc = c
+			iv.replay(e)
+		}
+	}
+	return true
 }
 
 func (iv *ivState) replay(e *calcEntry) {
@@ -304,4 +326,13 @@ func (s *shard) onWarmup(w warmup) {
 	}
 	iv.seed(w.candles)
 	s.e.log.Info("indicators warmed up", "symbol", w.symbol, "interval", w.interval, "candles", len(w.candles))
+}
+
+// correct applies a late feed event to every interval whose latest closed
+// candle it belongs to.
+func (s *shard) correct(sym *symState, t *Tick) {
+	ts := t.TS.Unix()
+	for _, iv := range sym.ivs {
+		iv.correct(ts, t.Price)
+	}
 }
