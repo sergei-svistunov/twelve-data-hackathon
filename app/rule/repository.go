@@ -124,6 +124,9 @@ func (r *Repository) Get(ctx context.Context, user, id string) (*Rule, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 		return nil, ErrNotFound
 	}
 	s, err := scan(rows)

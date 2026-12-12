@@ -92,12 +92,16 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev := make(map[string]time.Time, 4)
+	fresh := 0
 	for i, t := range ticks {
 		p, ok := prev[t.Symbol]
 		if !ok {
 			var known bool
-			if p, known = s.last[t.Symbol]; !known && len(s.last)+len(prev) >= maxSymbols {
-				return 0, &BadRequest{fmt.Sprintf("ticks[%d]: too many EVAL symbols (at most %d); reuse symbol names", i, maxSymbols)}
+			if p, known = s.last[t.Symbol]; !known {
+				if len(s.last)+fresh >= maxSymbols {
+					return 0, &BadRequest{fmt.Sprintf("ticks[%d]: too many EVAL symbols (at most %d); reuse symbol names", i, maxSymbols)}
+				}
+				fresh++
 			}
 		}
 		if t.TS.Before(p) {
