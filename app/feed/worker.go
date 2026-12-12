@@ -36,8 +36,12 @@ type Worker struct {
 	// lastRead is the UnixNano time of the latest message of the session.
 	lastRead atomic.Int64
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// All symbol maps are keyed by rule.SymbolKey, because the server ignores
+	// case: eur/usd and EUR/USD are one subscription with one reference count.
+	// spell is the spelling sent to the server, the first one seen.
 	refs    map[string]int
+	spell   map[string]string
 	wake    chan struct{}
 	pending map[string]bool
 	// drop holds symbols to unsubscribe. Both sets are written to the socket
@@ -56,7 +60,7 @@ type retry struct {
 
 func NewWorker(url string, eng *engine.Engine, log *slog.Logger) *Worker {
 	return &Worker{
-		url: url, eng: eng, log: log, refs: map[string]int{}, wake: make(chan struct{}, 1),
+		url: url, eng: eng, log: log, refs: map[string]int{}, spell: map[string]string{}, wake: make(chan struct{}, 1),
 		pending: map[string]bool{}, drop: map[string]bool{}, failed: map[string]retry{},
 	}
 }
@@ -78,9 +82,11 @@ func (w *Worker) Subscribe(symbols []string) {
 		if !IsReal(s) {
 			continue
 		}
-		if w.refs[s]++; w.refs[s] == 1 {
-			w.pending[s] = true
-			delete(w.drop, s)
+		k := rule.SymbolKey(s)
+		if w.refs[k]++; w.refs[k] == 1 {
+			w.spell[k] = s
+			w.pending[k] = true
+			delete(w.drop, k)
 		}
 	}
 	w.mu.Unlock()
@@ -93,11 +99,12 @@ func (w *Worker) Unsubscribe(symbols []string) {
 		if !IsReal(s) {
 			continue
 		}
-		if w.refs[s]--; w.refs[s] <= 0 {
-			delete(w.refs, s)
-			delete(w.pending, s)
-			delete(w.failed, s)
-			w.drop[s] = true
+		k := rule.SymbolKey(s)
+		if w.refs[k]--; w.refs[k] <= 0 {
+			delete(w.refs, k)
+			delete(w.pending, k)
+			delete(w.failed, k)
+			w.drop[k] = true
 		}
 	}
 	w.mu.Unlock()
@@ -162,11 +169,16 @@ func (w *Worker) session(ctx context.Context) error {
 
 	w.mu.Lock()
 	all := make([]string, 0, len(w.refs))
-	for s := range w.refs {
-		all = append(all, s)
+	for k := range w.refs {
+		all = append(all, w.spell[k])
 	}
 	// A new connection starts with no subscriptions: subscribe what is wanted now.
 	w.pending, w.drop = map[string]bool{}, map[string]bool{}
+	for k := range w.spell {
+		if w.refs[k] == 0 {
+			delete(w.spell, k)
+		}
+	}
 	w.failed = map[string]retry{}
 	w.mu.Unlock()
 	sort.Strings(all)
@@ -240,16 +252,17 @@ func (w *Worker) control(msg []byte) {
 	now := time.Now()
 	w.mu.Lock()
 	for _, f := range st.Fails {
-		if w.refs[f.Symbol] == 0 {
+		k := rule.SymbolKey(f.Symbol)
+		if w.refs[k] == 0 {
 			continue
 		}
-		r := w.failed[f.Symbol]
+		r := w.failed[k]
 		r.delay = min(max(r.delay*2, retryFirst), retryMax)
 		r.at = now.Add(r.delay)
-		w.failed[f.Symbol] = r
+		w.failed[k] = r
 	}
 	for _, s := range st.Success {
-		delete(w.failed, s.Symbol)
+		delete(w.failed, rule.SymbolKey(s.Symbol))
 	}
 	total := len(w.failed)
 	w.mu.Unlock()
@@ -289,12 +302,15 @@ func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 		case <-w.wake:
 			w.mu.Lock()
 			add := make([]string, 0, len(w.pending))
-			for s := range w.pending {
-				add = append(add, s)
+			for k := range w.pending {
+				add = append(add, w.spell[k])
 			}
 			drop := make([]string, 0, len(w.drop))
-			for s := range w.drop {
-				drop = append(drop, s)
+			for k := range w.drop {
+				drop = append(drop, w.spell[k])
+				if w.refs[k] == 0 {
+					delete(w.spell, k)
+				}
 			}
 			w.pending, w.drop = map[string]bool{}, map[string]bool{}
 			w.mu.Unlock()
