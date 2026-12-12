@@ -16,6 +16,7 @@ import (
 
 	"events/app/engine"
 	"events/app/platform/sqlite"
+	"events/app/rule"
 )
 
 const Prefix = "EVAL:"
@@ -118,7 +119,7 @@ func (c *Controller) ticks(ctx *gin.Context) {
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(ctx.Writer, ctx.Request.Body, 32<<20))
 	if err := dec.Decode(&body); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON: " + err.Error()})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": rule.JSONError(err)})
 		return
 	}
 	if body.Ticks == nil {

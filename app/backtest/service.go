@@ -209,6 +209,10 @@ func wrapData(sym string, err error) error {
 	if errors.As(err, &apiErr) && apiErr.NotFound() {
 		return &RequestError{fmt.Sprintf("symbol %s: %s", sym, apiErr.Message)}
 	}
+	var outErr *twelvedata.OutputError
+	if errors.As(err, &outErr) {
+		return &RequestError{"condition: indicator " + outErr.Msg}
+	}
 	return fmt.Errorf("symbol %s: %w", sym, err)
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 type Candle struct {
@@ -127,12 +128,29 @@ func (c *Client) Indicator(ctx context.Context, symbol string, spec IndicatorSpe
 
 // outputField finds the column of a row that holds the wanted output: the explicit
 // output, else the column named like the indicator, else the only column besides the date.
+// OutputError means the rule names no output, or a wrong one, of a
+// multi-output indicator: the request must be fixed, the API is fine.
+type OutputError struct{ Msg string }
+
+func (e *OutputError) Error() string { return e.Msg }
+
+func outputs(row map[string]json.RawMessage) string {
+	names := make([]string, 0, len(row))
+	for k := range row {
+		if k != "datetime" {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 func outputField(spec IndicatorSpec, row map[string]json.RawMessage) (string, error) {
 	if spec.Output != "" {
 		if _, ok := row[spec.Output]; ok {
 			return spec.Output, nil
 		}
-		return "", fmt.Errorf("twelvedata: %s has no output %q", spec.Name, spec.Output)
+		return "", &OutputError{fmt.Sprintf("%s has no output %q (outputs: %s)", spec.Name, spec.Output, outputs(row))}
 	}
 	if _, ok := row[spec.Name]; ok {
 		return spec.Name, nil
@@ -143,7 +161,7 @@ func outputField(spec IndicatorSpec, row map[string]json.RawMessage) (string, er
 			continue
 		}
 		if only != "" {
-			return "", errors.New("twelvedata: " + spec.Name + " has several outputs; set \"output\"")
+			return "", &OutputError{fmt.Sprintf("%s has several outputs; set \"output\" to one of: %s", spec.Name, outputs(row))}
 		}
 		only = k
 	}

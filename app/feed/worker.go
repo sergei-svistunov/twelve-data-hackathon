@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -20,14 +21,19 @@ import (
 
 const (
 	heartbeatEvery = 10 * time.Second
-	retryFirst     = time.Minute
-	retryMax       = 30 * time.Minute
+	// readTimeout drops a connection that went silent (half-open TCP): the
+	// server answers every heartbeat, so 30 s without a message is a dead link.
+	readTimeout = 30 * time.Second
+	retryFirst  = time.Minute
+	retryMax    = 30 * time.Minute
 )
 
 type Worker struct {
 	url string
 	eng *engine.Engine
 	log *slog.Logger
+	// lastRead is the UnixNano time of the latest message of the session.
+	lastRead atomic.Int64
 
 	mu      sync.Mutex
 	refs    map[string]int
@@ -172,6 +178,7 @@ func (w *Worker) session(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	w.lastRead.Store(time.Now().UnixNano())
 	go w.maintain(ctx, conn)
 
 	var (
@@ -190,6 +197,7 @@ func (w *Worker) session(ctx context.Context) error {
 			return err
 		}
 		recv := time.Now()
+		w.lastRead.Store(recv.UnixNano())
 		msg := buf.Bytes()
 		if !tdfeed.ParsePrice(msg, &p) {
 			w.control(msg)
@@ -263,6 +271,11 @@ func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case now := <-hb.C:
+			if silent := now.Sub(time.Unix(0, w.lastRead.Load())); silent > readTimeout {
+				w.log.Warn("feed silent, reconnecting", "for", silent.Round(time.Second))
+				_ = conn.CloseNow()
+				return
+			}
 			w.send(conn, "heartbeat", nil)
 			w.mu.Lock()
 			for s, r := range w.failed {

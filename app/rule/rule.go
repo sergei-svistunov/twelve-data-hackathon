@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -68,12 +69,35 @@ func Parse(body []byte) (*Rule, error) {
 	var req Request
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if err := dec.Decode(&req); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %v", err)
+		return nil, errors.New(JSONError(err))
 	}
 	if dec.More() {
 		return nil, errors.New("invalid JSON: unexpected data after the rule object")
 	}
 	return Build(req)
+}
+
+// JSONError explains a request decoding error by the JSON path to fix instead
+// of the Go type it failed to fill.
+func JSONError(err error) string {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		return fmt.Sprintf("%s: must be %s, got a JSON %s", typeErr.Field, jsonKind(typeErr.Type.Kind()), typeErr.Value)
+	}
+	return "invalid JSON: " + err.Error()
+}
+
+func jsonKind(k reflect.Kind) string {
+	switch k {
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	case reflect.String:
+		return "a string"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	default:
+		return "a number"
+	}
 }
 
 func Build(req Request) (*Rule, error) {

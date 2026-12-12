@@ -199,3 +199,10 @@ func TestIndicatorParams(t *testing.T) {
 		t.Fatalf("series_type close must not change the indicator key: %+v", r.Indicators[0])
 	}
 }
+
+func TestWrongJSONTypeNamesTheField(t *testing.T) {
+	_, err := Parse([]byte(`{"symbols":"AAPL","condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`))
+	if err == nil || err.Error() != "symbols: must be an array, got a JSON string" {
+		t.Fatalf("error %v", err)
+	}
+}
