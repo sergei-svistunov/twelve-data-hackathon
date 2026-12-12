@@ -1,0 +1,154 @@
+package rule
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseInvalid(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"interval", `{"symbols":["EUR/USD"],"condition":{"left":{"indicator":{"name":"rsi","interval":"13min","time_period":14}},"op":"lt","right":{"value":30}}}`, "condition.left.indicator.interval"},
+		{"operator", `{"symbols":["EUR/USD"],"condition":{"left":{"price":{}},"op":"between","right":{"value":1}}}`, "condition.op"},
+		{"operand", `{"symbols":["EUR/USD"],"condition":{"left":{"vibes":{}},"op":"gt","right":{"value":1}}}`, "condition.left"},
+		{"missing right", `{"symbols":["EUR/USD"],"condition":{"left":{"price":{}},"op":"gt"}}`, "condition.right"},
+		{"empty symbols", `{"symbols":[],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`, "symbols"},
+		{"malformed", `{"name": `, "invalid JSON"},
+		{"nested path", `{"symbols":["A"],"condition":{"all":[{"left":{"price":{}},"op":"gt","right":{"value":1}},{"any":[{"left":{"price":{}},"op":"nope","right":{"value":1}}]}]}}`, "condition.all[1].any[0].op"},
+		{"empty all", `{"symbols":["A"],"condition":{"all":[]}}`, "condition.all"},
+		{"mixed", `{"symbols":["A"],"condition":{"all":[{"left":{"indicator":{"name":"rsi","interval":"5min"}},"op":"lt","right":{"value":1}},{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"lt","right":{"value":1}}]}}`, "cannot mix"},
+		{"stream indicator", `{"symbols":["A"],"condition":{"left":{"indicator":{"name":"adx","interval":"5min"}},"op":"lt","right":{"value":1}}}`, "not supported on the stream"},
+		{"bad field", `{"symbols":["A"],"condition":{"left":{"field":"bogus.x"},"op":"lt","right":{"value":1}}}`, "unknown endpoint"},
+		{"const string", `{"symbols":["A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":"1"}}}`, "finite JSON number"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.body))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestParseValid(t *testing.T) {
+	r, err := Parse([]byte(`{"name":"x","symbols":["AAPL","AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14}},"op":"lt","right":{"value":30}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Mode != Daily || len(r.Symbols) != 1 {
+		t.Fatalf("mode=%v symbols=%v", r.Mode, r.Symbols)
+	}
+	r, err = Parse([]byte(`{"symbols":["EUR/USD"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":1.085}}}`))
+	if err != nil || r.Mode != Stream || r.Slots() != 1 {
+		t.Fatalf("err=%v mode=%v", err, r.Mode)
+	}
+}
+
+type fakeEnv struct {
+	price float64
+	ok    bool
+	ind   map[string]float64
+}
+
+func (e *fakeEnv) Price() (float64, bool) { return e.price, e.ok }
+func (e *fakeEnv) Indicator(i *Indicator) (float64, bool) {
+	v, ok := e.ind[i.Key]
+	return v, ok
+}
+func (e *fakeEnv) Field(string) (float64, bool) { return 0, false }
+
+func steps(t *testing.T, body string, prices ...float64) []bool {
+	t.Helper()
+	r, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.NewState()
+	env := &fakeEnv{ok: true}
+	out := make([]bool, len(prices))
+	for i, p := range prices {
+		env.price = p
+		out[i] = r.Step(env, &st)
+	}
+	return out
+}
+
+func TestCrossesAbove(t *testing.T) {
+	body := `{"symbols":["A"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":10}}}`
+	got := steps(t, body, 11, 9, 10, 11, 12, 9, 11)
+	want := []bool{false, false, false, true, false, false, true}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("step %d: got %v want %v (all %v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestCrossesBelow(t *testing.T) {
+	body := `{"symbols":["A"],"condition":{"left":{"price":{}},"op":"crosses_below","right":{"value":10}}}`
+	got := steps(t, body, 9, 11, 10, 9, 8, 11, 9)
+	want := []bool{false, false, false, true, false, false, true}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("step %d: got %v want %v (all %v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestEdgeTriggeredRearms(t *testing.T) {
+	body := `{"symbols":["A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":10}}}`
+	got := steps(t, body, 11, 12, 9, 13, 14)
+	want := []bool{true, false, false, true, false}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("step %d: got %v want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestCrossingMemoryUpdatedWithoutShortCircuit(t *testing.T) {
+	body := `{"symbols":["A"],"condition":{"all":[{"left":{"price":{}},"op":"gt","right":{"value":100}},{"left":{"price":{}},"op":"crosses_above","right":{"value":10}}]}}`
+	got := steps(t, body, 5, 11, 101)
+	if got[0] || got[1] || got[2] {
+		t.Fatalf("crossing happened at 11 while the first branch was false, so nothing fires: %v", got)
+	}
+	body = `{"symbols":["A"],"condition":{"all":[{"left":{"price":{}},"op":"gt","right":{"value":0}},{"left":{"price":{}},"op":"crosses_above","right":{"value":10}}]}}`
+	got = steps(t, body, 5, 11)
+	if !got[1] {
+		t.Fatalf("expected fire on crossing: %v", got)
+	}
+}
+
+func TestMissingOperandIsFalseAndResetsCrossing(t *testing.T) {
+	r, err := Parse([]byte(`{"symbols":["A"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"indicator":{"name":"sma","interval":"1min","time_period":3}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := r.Indicators[0].Key
+	st := r.NewState()
+	env := &fakeEnv{ok: true, ind: map[string]float64{}}
+	env.price = 5
+	if r.Step(env, &st) {
+		t.Fatal("no indicator yet")
+	}
+	env.ind[key] = 10
+	env.price = 9
+	if r.Step(env, &st) {
+		t.Fatal("below")
+	}
+	env.price = 11
+	if !r.Step(env, &st) {
+		t.Fatal("should cross")
+	}
+}
+
+func BenchmarkStepCrossing(b *testing.B) {
+	r, _ := Parse([]byte(`{"symbols":["A"],"condition":{"all":[{"left":{"price":{}},"op":"crosses_above","right":{"value":10}},{"left":{"price":{}},"op":"gt","right":{"value":0}}]}}`))
+	st := r.NewState()
+	env := &fakeEnv{ok: true}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		env.price = float64(i % 20)
+		r.Step(env, &st)
+	}
+}

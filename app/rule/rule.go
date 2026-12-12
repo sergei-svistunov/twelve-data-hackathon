@@ -1,0 +1,158 @@
+package rule
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Mode says which data drives a rule.
+type Mode uint8
+
+const (
+	// Stream rules run on every tick; intraday indicators are computed from ticks.
+	Stream Mode = iota + 1
+	// Daily rules run once per closed daily candle on REST data.
+	Daily
+)
+
+func (m Mode) String() string {
+	if m == Daily {
+		return "daily"
+	}
+	return "stream"
+}
+
+type Rule struct {
+	ID        string
+	Name      string
+	Symbols   []string
+	Condition json.RawMessage
+	CreatedAt time.Time
+
+	Cond  Node
+	Mode  Mode
+	slots int
+
+	Indicators []*Indicator
+	Fields     []Field
+}
+
+// Slots is the number of crossing comparisons, i.e. the length of State.Prev.
+func (r *Rule) Slots() int { return r.slots }
+
+type Request struct {
+	Name      string          `json:"name"`
+	Symbols   []string        `json:"symbols"`
+	Condition json.RawMessage `json:"condition"`
+}
+
+const (
+	maxSymbols     = 1000
+	maxNameLen     = 200
+	maxSymbolBytes = 32
+)
+
+// Parse validates a rule request. The error text names the JSON path to fix.
+func Parse(body []byte) (*Rule, error) {
+	var req Request
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if err := dec.Decode(&req); err != nil {
+		return nil, fmt.Errorf("invalid JSON: %v", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid JSON: unexpected data after the rule object")
+	}
+	return Build(req)
+}
+
+func Build(req Request) (*Rule, error) {
+	if len(req.Symbols) == 0 {
+		return nil, errors.New("symbols: must contain at least one symbol, e.g. [\"EUR/USD\"]")
+	}
+	if len(req.Symbols) > maxSymbols {
+		return nil, fmt.Errorf("symbols: at most %d symbols per rule", maxSymbols)
+	}
+	if len(req.Name) > maxNameLen {
+		return nil, fmt.Errorf("name: at most %d characters", maxNameLen)
+	}
+	seen := make(map[string]bool, len(req.Symbols))
+	symbols := make([]string, 0, len(req.Symbols))
+	for i, s := range req.Symbols {
+		s = strings.TrimSpace(s)
+		if s == "" || len(s) > maxSymbolBytes || strings.ContainsAny(s, " \t\r\n\",") {
+			return nil, fmt.Errorf("symbols[%d]: %q is not a valid symbol", i, s)
+		}
+		if !seen[s] {
+			seen[s] = true
+			symbols = append(symbols, s)
+		}
+	}
+	if len(req.Condition) == 0 || string(req.Condition) == "null" {
+		return nil, errors.New("condition: required")
+	}
+	p := &parser{}
+	cond, err := p.node(req.Condition, "condition", 1)
+	if err != nil {
+		return nil, err
+	}
+	r := &Rule{Name: req.Name, Symbols: symbols, Condition: compact(req.Condition), Cond: cond, slots: p.slots}
+	if err := r.classify(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func compact(raw json.RawMessage) json.RawMessage {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return raw
+	}
+	return b.Bytes()
+}
+
+// classify decides the Mode and collects the data the rule needs.
+func (r *Rule) classify() error {
+	seen := map[string]bool{}
+	var daily, intraday bool
+	var firstIntraday, firstDaily string
+	walk(r.Cond, func(c *Compare) {
+		for _, o := range []Operand{c.Left, c.Right} {
+			switch v := o.(type) {
+			case *Indicator:
+				if v.Daily() {
+					daily = true
+					firstDaily = v.Name + "/" + v.Interval
+				} else {
+					intraday = true
+					firstIntraday = v.Name + "/" + v.Interval
+				}
+				if !seen[v.Key] {
+					seen[v.Key] = true
+					r.Indicators = append(r.Indicators, v)
+				}
+			case Field:
+				daily = true
+				firstDaily = "field " + v.Path
+				r.Fields = append(r.Fields, v)
+			}
+		}
+	})
+	switch {
+	case daily && intraday:
+		return fmt.Errorf("condition: cannot mix intraday indicator %s with daily data %s in one rule; create two rules", firstIntraday, firstDaily)
+	case daily:
+		r.Mode = Daily
+		return nil
+	}
+	r.Mode = Stream
+	for _, ind := range r.Indicators {
+		if !StreamIndicators[ind.Name] {
+			return fmt.Errorf("condition: indicator %q is not supported on the stream (supported: sma, ema, rsi, macd, bbands, roc); use interval \"1day\" for a daily rule", ind.Name)
+		}
+	}
+	return nil
+}
