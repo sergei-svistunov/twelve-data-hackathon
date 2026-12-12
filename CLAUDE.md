@@ -19,7 +19,7 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 - **Shared working tree.** Other agents may have uncommitted changes here: stage and commit by explicit path (never `git add -A` / `commit -a`), and never `git stash` or `git checkout` files you didn't change.
 - **Any dependency is allowed.** Pick third-party libraries (fast JSON, websocket, HTTP) whenever they beat the standard library.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
-- **Commit directly to `main`.** No branches or PRs. Local git only — never push.
+- **Commit directly to `main`.** No branches or PRs. Push only when the user asks — the submission is a public GitHub repository (deadline 19:30 Dubai), so keep secrets and per-user files out of history.
 - **No unnecessary comments in code.** Only comment non-obvious "why".
 
 ## Runtime tuning
