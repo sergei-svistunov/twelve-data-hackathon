@@ -20,13 +20,15 @@ func New() *Registry {
 	return r
 }
 
+// Intern keys by canonical form; the first-seen spelling becomes the name.
 func (r *Registry) Intern(s string) uint32 {
+	key := canonical(s)
 	r.mu.Lock()
-	id, ok := r.ids[s]
+	id, ok := r.ids[key]
 	if !ok {
 		old := *r.names.Load()
 		id = uint32(len(old))
-		r.ids[s] = id
+		r.ids[key] = id
 		// Appending never mutates elements visible to readers of the old header.
 		n := append(old, s)
 		r.names.Store(&n)
@@ -36,8 +38,9 @@ func (r *Registry) Intern(s string) uint32 {
 }
 
 func (r *Registry) Get(s string) (uint32, bool) {
+	key := canonical(s)
 	r.mu.Lock()
-	id, ok := r.ids[s]
+	id, ok := r.ids[key]
 	r.mu.Unlock()
 	return id, ok
 }
