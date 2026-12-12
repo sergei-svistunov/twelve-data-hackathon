@@ -9,6 +9,7 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 ## Rules
 
 - **Performance is the top priority.** Minimize heap allocations (reuse buffers, `sync.Pool`, preallocate slices/maps, avoid `fmt`/reflection/interface boxing on hot paths), use atomics (`sync/atomic`) instead of mutexes, and minimize syscalls (batch I/O, buffered writers).
+- **Prefer single-owner goroutines over shared state.** Give each piece of mutable state one owning goroutine (sharded by key) that mutates it without locks; others send it work via channels or batches instead of sharing it.
 - **Avoid unnecessary memory copying.** Sub-slice input buffers instead of copying them, pass large structs by pointer, and avoid `string`↔`[]byte` conversions and `append` growth on hot paths. Use `unsafe` (e.g. `unsafe.String`/`unsafe.Slice`) where it avoids a copy, with a comment on why the aliasing is safe.
 - **Minimize heap objects to offload the GC.** Prefer flat arrays/slices of values and index-based links over pointer-linked objects and per-item allocations; pointer-free memory is never scanned.
 - **Benchmarks and pprof are mandatory.** Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`. The service exposes `net/http/pprof`. Claim a speedup only from a `benchstat` comparison, never a single run.
