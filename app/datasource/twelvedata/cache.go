@@ -2,6 +2,7 @@ package twelvedata
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -39,6 +40,11 @@ func (c *cache) do(ctx context.Context, key string, ttl time.Duration, fn func()
 			c.mu.Unlock()
 			select {
 			case <-e.done:
+				// The call belonged to another caller and its context ended;
+				// this caller's is still live, so it makes its own call.
+				if canceled(e.err) && ctx.Err() == nil {
+					return c.do(ctx, key, ttl, fn)
+				}
 				return e.val, e.err
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -99,4 +105,8 @@ func (c *cache) evictOldest() bool {
 		delete(c.m, oldest)
 	}
 	return found
+}
+
+func canceled(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
