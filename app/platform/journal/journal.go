@@ -239,21 +239,60 @@ func scan(data []byte, maxRecord int, fn func(off int, payload []byte) error) (g
 	return pos, nil
 }
 
-// intactAfter reports whether an intact record starts anywhere after the bad
-// one at off. The bad record's own length cannot be trusted (it may be the
-// corrupt part), so every offset is tried; a random match of crc32c is
-// negligible. Only runs when recovery finds a bad record.
+// intactAfter reports whether intact records follow the bad one at off, all
+// the way to the end of the segment. The bad record's length cannot be trusted
+// (it may be the corrupt part), so every later offset is tried. Requiring the
+// run to end exactly at EOF keeps payload bytes that happen to look like a
+// frame (prices are arbitrary bytes) from turning a torn tail into a refusal:
+// where a write was torn is not up to the data. The checksummed bytes are
+// bounded; past the bound recovery refuses rather than risk truncating.
 func intactAfter(data []byte, off, maxRecord int) bool {
+	budget := 4*(len(data)-off) + 1<<20
 	for p := off + 1; len(data)-p > headerSize; p++ {
-		n := int(binary.LittleEndian.Uint32(data[p:]))
-		if n == 0 || n > maxRecord || n > len(data)-p-headerSize {
+		if frameAt(data, p, maxRecord) < 0 {
 			continue
 		}
-		if crc32.Checksum(data[p+headerSize:p+headerSize+n], crcTable) == binary.LittleEndian.Uint32(data[p+4:]) {
+		q := p
+		for q < len(data) {
+			end := frameAt(data, q, maxRecord)
+			if end < 0 {
+				break
+			}
+			n := end - q - headerSize
+			if budget -= n; budget < 0 {
+				return true
+			}
+			if crc32.Checksum(data[q+headerSize:end], crcTable) != binary.LittleEndian.Uint32(data[q+4:]) {
+				break
+			}
+			q = end
+		}
+		if q == len(data) {
 			return true
 		}
 	}
 	return false
+}
+
+// frameAt returns the end of a frame whose header at p is plausible: a length
+// that fits, followed by the end of data or another plausible length. -1 if
+// not. It reads no payload, so it is cheap to try at every offset.
+func frameAt(data []byte, p, maxRecord int) int {
+	plausible := func(p int) int {
+		if len(data)-p < headerSize {
+			return -1
+		}
+		n := int(binary.LittleEndian.Uint32(data[p:]))
+		if n == 0 || n > maxRecord || n > len(data)-p-headerSize {
+			return -1
+		}
+		return p + headerSize + n
+	}
+	end := plausible(p)
+	if end < 0 || (end != len(data) && plausible(end) < 0) {
+		return -1
+	}
+	return end
 }
 
 // create starts a segment at base and syncs the directory, so the new file

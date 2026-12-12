@@ -2,8 +2,10 @@ package journal
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"testing"
@@ -243,5 +245,30 @@ func TestCorruptLengthInsideOpenSegmentRefusesToStart(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(seg); len(after) != len(data) {
 		t.Fatalf("segment truncated to %d bytes, was %d", len(after), len(data))
+	}
+}
+
+// Payload bytes may look like a frame (prices are arbitrary bytes). A torn
+// record holding such a lookalike is still a torn tail: the lookalike does
+// not run to the end of the segment.
+func TestFrameLookalikeInsideTornTailIsTruncated(t *testing.T) {
+	dir := t.TempDir()
+	j, _ := openAll(t, dir, Options{})
+	inner := []byte("forged")
+	var fake []byte
+	fake = binary.LittleEndian.AppendUint32(fake, uint32(len(inner)))
+	fake = binary.LittleEndian.AppendUint32(fake, crc32.Checksum(inner, crcTable))
+	fake = append(fake, inner...)
+	payload := append(append([]byte("xx"), fake...), "and more payload"...)
+	appendAll(t, j, "a", string(payload))
+	_ = j.Close()
+	seg := lastSegment(t, dir)
+	data, _ := os.ReadFile(seg)
+	torn := len(data) - 5 // cut inside the payload, after the lookalike
+	_ = os.WriteFile(seg, data[:torn], 0o640)
+	j, got := openAll(t, dir, Options{})
+	_ = j.Close()
+	if len(got) != 1 || got[0].p != "a" {
+		t.Fatalf("replayed %v, want only the intact record", got)
 	}
 }
