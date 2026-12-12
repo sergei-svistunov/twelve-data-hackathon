@@ -27,7 +27,7 @@ Status is filled in from real runs of the public evals and the tests in this rep
 | 6. Fundamentals | in progress |
 | 7. Credit budget under load | not started |
 | 8. News and earnings | not started |
-| 9. UI | not started |
+| 9. UI | done: `GET /` builds rules as a readable sentence (templates, nested all/any, JSON mode), lists active rules with a 30-day backtest, shows fired alerts live |
 
 ## Rules
 

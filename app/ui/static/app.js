@@ -150,7 +150,7 @@ function condNodes(c, nested) {
     const key = c.all ? 'all' : 'any';
     const parts = c[key].map(x => condNodes(x, true));
     const out = [];
-    parts.forEach((p, i) => { if (i) out.push(` ${key === 'all' ? 'and' : 'or'} `); out.push(p); });
+    parts.forEach((p, i) => { if (i) out.push(` ${key === 'all' ? 'and' : 'or'} `); out.push(...p); });
     return nested && parts.length > 1 ? ['(', ...out, ')'] : out;
   }
   const dir = /above|gt/.test(c.op) ? 'dir-up' : 'dir-down';
@@ -162,9 +162,9 @@ function sentenceNodes(cond, symbols) {
   return ['Alert me when ', ...condNodes(cond, false), ' for ', ...syms, '.'];
 }
 
-function plainSentence(cond, symbols) {
+function conditionText(cond) {
   const d = document.createElement('div');
-  d.append(...sentenceNodes(cond, symbols));
+  d.append(...condNodes(cond, false));
   return d.textContent;
 }
 
@@ -211,11 +211,11 @@ function operandEditor(o) {
   if (o.kind === 'value') {
     wrap.append(h('input', { class: 'form-control form-control-sm', type: 'number', step: 'any', placeholder: 'e.g. 1.085', 'aria-label': 'Number', value: o.v, oninput: e => { o.v = e.target.value; updatePreview(); } }));
   } else if (o.kind === 'indicator') {
-    wrap.append(
+    wrap.append(...[
       h('input', { class: 'form-control form-control-sm', list: 'ind-names', 'aria-label': 'Indicator', value: o.name, onchange: e => { o.name = e.target.value.trim().toLowerCase(); if (!o.period && DEFAULT_PERIOD[o.name]) o.period = String(DEFAULT_PERIOD[o.name]); if (!OUTPUTS[o.name]) o.output = ''; else if (!o.output) o.output = OUTPUTS[o.name][0]; renderBuilder(); } }),
       h('select', { class: 'form-select form-select-sm', 'aria-label': 'Interval', value: o.interval, onchange: e => { o.interval = e.target.value; updatePreview(); } }, INTERVALS.map(i => opt(i))),
       h('input', { class: 'form-control form-control-sm', type: 'number', min: 1, placeholder: 'period', 'aria-label': 'Period', value: o.period, oninput: e => { o.period = e.target.value; updatePreview(); } }),
-      OUTPUTS[o.name] ? h('select', { class: 'form-select form-select-sm', 'aria-label': 'Output', value: o.output || OUTPUTS[o.name][0], onchange: e => { o.output = e.target.value; updatePreview(); } }, OUTPUTS[o.name].map(x => opt(x, x.replace(/_/g, ' ')))) : null);
+      OUTPUTS[o.name] ? h('select', { class: 'form-select form-select-sm', 'aria-label': 'Output', value: o.output || OUTPUTS[o.name][0], onchange: e => { o.output = e.target.value; updatePreview(); } }, OUTPUTS[o.name].map(x => opt(x, x.replace(/_/g, ' ')))) : null].filter(Boolean));
     if (OUTPUTS[o.name] && !o.output) o.output = OUTPUTS[o.name][0];
   } else if (o.kind === 'field') {
     wrap.append(h('input', { class: 'form-control form-control-sm font-monospace', placeholder: 'earnings.earnings.0.surprise_prc', 'aria-label': 'Field path', value: o.path, oninput: e => { o.path = e.target.value; updatePreview(); } }));
@@ -309,7 +309,7 @@ async function createRule() {
   } catch (e) { return fail(e.message); }
   if (!state.symbols.length) { const v = $('#symbols-input').value.trim(); if (v) addSymbols(v); }
   if (!state.symbols.length) return fail('Add at least one symbol, for example EUR/USD.');
-  const name = $('#name').value.trim() || plainSentence(condition, state.symbols);
+  const name = $('#name').value.trim();
   const btn = $('#create');
   btn.disabled = true;
   try {
@@ -331,7 +331,7 @@ function ruleCard(r) {
     h('div', { class: 'card-body' },
       h('div', { class: 'd-flex align-items-start gap-2' },
         h('div', { class: 'me-auto' },
-          h('div', { class: 'fw-semibold' }, r.name || 'Untitled rule'),
+          r.name ? h('div', { class: 'fw-semibold' }, r.name) : null,
           h('div', { class: 'meta' }, `${m.daily ? 'Daily close' : 'Every tick'}, created ${fmtTime(r.created_at)}`)),
         h('span', { class: `badge ${fired ? 'text-bg-warning' : 'text-bg-light border'}` }, fired ? `Fired ${fired}×` : 'Not fired yet')),
       h('div', { class: 'rule-sentence my-2' }, ...sentenceNodes(cond, r.symbols)),
@@ -407,12 +407,12 @@ function renderFeed(freshIds) {
     $('#feed').replaceChildren(h('div', { class: 'list-group-item text-secondary text-center py-4' }, 'Nothing has fired yet. Alerts appear here the moment a rule triggers.'));
     return;
   }
-  const names = new Map(state.rules.map(r => [r.rule_id, r.name]));
+  const names = new Map(state.rules.map(r => [r.rule_id, r.name || conditionText(r.condition)]));
   $('#feed').replaceChildren(...state.alerts.map(a => h('div', { class: 'list-group-item alert-item' + (freshIds.has(a.alert_id) ? ' fresh' : '') },
     h('div', { class: 'd-flex justify-content-between gap-2' },
       h('span', { class: 'sym' }, a.symbol),
       h('span', { class: 'small text-secondary' }, fmtTime(a.triggered_at))),
-    h('div', { class: 'small' }, names.get(a.rule_id) || a.rule_id),
+    h('div', { class: 'small' }, names.get(a.rule_id) || 'Deleted rule'),
     h('div', { class: 'vals' }, fmtValues(a.values)))));
 }
 

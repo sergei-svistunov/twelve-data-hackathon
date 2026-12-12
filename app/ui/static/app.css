@@ -1,5 +1,5 @@
 :root {
-  --bs-body-bg: #eef1f5;
+  --bs-body-bg: #fff;
   --bs-body-color: #1b2433;
   --bs-secondary-color: #5f6b7c;
   --bs-border-color: #d5dbe4;
@@ -12,6 +12,7 @@
   --bs-border-radius: 0.5rem;
   font-variant-numeric: tabular-nums;
 }
+body { background-color: #eef1f5; }
 .btn-primary { --bs-btn-bg: #2447e0; --bs-btn-border-color: #2447e0; --bs-btn-hover-bg: #1b38b8; --bs-btn-hover-border-color: #1b38b8; --bs-btn-active-bg: #172f9a; --bs-btn-active-border-color: #172f9a; }
 .app-nav { background: #1b2433; color: #fff; }
 .app-nav .navbar-brand { color: #fff; font-weight: 650; letter-spacing: 0.01em; }
