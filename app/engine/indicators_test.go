@@ -142,7 +142,7 @@ func TestIndicatorRulesFireWhenCandleCloses(t *testing.T) {
 					t.Fatalf("scenario too weak: %d crossings", len(want))
 				}
 				db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
-				defer db.Close()
+				defer func() { _ = db.Close() }()
 				defer e.Stop()
 				e.AddRule("u1", mustRule(t, repo, "r1", c.rule(interval.name, "crosses_above", thr)), nil)
 				e.Sync()
@@ -161,7 +161,7 @@ func TestIndicatorRulesFireWhenCandleCloses(t *testing.T) {
 
 func TestIndicatorUnavailableUntilEnoughCandles(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	defer e.Stop()
 	r := `{"symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1min","time_period":3}},"op":"gte","right":{"value":0}}}`
 	e.AddRule("u1", mustRule(t, repo, "r1", r), nil)
@@ -185,7 +185,7 @@ func TestIndicatorUnavailableUntilEnoughCandles(t *testing.T) {
 
 func TestIndicatorIgnoresOpenCandle(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	defer e.Stop()
 	r := `{"symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min","time_period":2}},"op":"gt","right":{"value":50}}}`
 	e.AddRule("u1", mustRule(t, repo, "r1", r), nil)
@@ -243,7 +243,7 @@ func TestRestartKeepsCandlesAndIndicators(t *testing.T) {
 		if cut > 0 {
 			feed(e, all[:cut])
 			e.Stop()
-			db.Close()
+			_ = db.Close()
 			before := len(alertsOfPath(t, path))
 			db, e, repo = open(t, path)
 			if err := e.Load(context.Background(), repo); err != nil {
@@ -256,7 +256,7 @@ func TestRestartKeepsCandlesAndIndicators(t *testing.T) {
 		} else {
 			feed(e, all)
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		defer e.Stop()
 		var rows int
 		if err := db.R.QueryRow(`SELECT count(*) FROM candles`).Scan(&rows); err != nil {
@@ -284,7 +284,7 @@ func alertsOfPath(t *testing.T, path string) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	return triggered(t, db)
 }
 
@@ -304,7 +304,7 @@ func (f *fakeSource) Candles(_ context.Context, symbol, interval string, n int) 
 
 func TestWarmUpSeedsRealSymbolsOncePerSymbolAndInterval(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	src := &fakeSource{fetch: func(string, string) []market.Candle {
 		var cs []market.Candle
 		for k := 0; k < 10; k++ {

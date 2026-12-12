@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
-	"time"
 
 	"events/app/market"
 	"events/app/platform/sqlite"
@@ -57,8 +57,7 @@ type ivState struct {
 	pending     []market.Candle
 	pruneBefore int64
 
-	warming bool
-	warmN   int
+	warmN int
 }
 
 func newIvState(symbol, interval string, secs int64) *ivState {
@@ -74,7 +73,7 @@ func (iv *ivState) load(ctx context.Context, db *sqlite.DB) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var cs []market.Candle
 	for rows.Next() {
 		var c market.Candle
@@ -240,7 +239,7 @@ func (s *shard) detach(sym *symState, ind *rule.Indicator) {
 	iv := sym.iv(ind.Interval)
 	for i, c := range iv.calcs {
 		if c == e {
-			iv.calcs = append(iv.calcs[:i], iv.calcs[i+1:]...)
+			iv.calcs = slices.Delete(iv.calcs, i, i+1)
 			break
 		}
 	}
@@ -249,63 +248,28 @@ func (s *shard) detach(sym *symState, ind *rule.Indicator) {
 	}
 	for i, x := range sym.ivs {
 		if x == iv {
-			sym.ivs = append(sym.ivs[:i], sym.ivs[i+1:]...)
+			sym.ivs = slices.Delete(sym.ivs, i, i+1)
 			break
 		}
 	}
+	s.e.warm.cancel(sym.symbol, iv.interval)
 	if iv.dirty {
-		if err := s.flush(context.Background(), nil); err != nil {
-			s.e.log.Error("flush candles", "err", err)
-		}
+		s.commit()
 	}
 }
 
-type warmup struct {
-	symbol, interval string
-	candles          []market.Candle
-}
-
-const (
-	warmAttempts = 3
-	warmBackoff  = 5 * time.Second
-)
-
-// warmUp fetches history for real symbols in the background and hands the
-// result back through the shard's channel, so the tick path never waits.
+// warmUp asks for history when this indicator needs more candles than were
+// requested for the interval so far.
 func (s *shard) warmUp(sym *symState, iv *ivState, e *calcEntry) {
-	src := s.e.Candles
-	if src == nil || persisted(sym.symbol) || iv.warming {
+	if s.e.Candles == nil || persisted(sym.symbol) {
 		return
 	}
 	n := market.WarmupSize(e.ind.Name, market.Params(e.ind.Params))
 	if n <= iv.warmN {
 		return
 	}
-	iv.warming, iv.warmN = true, n
-	if !s.e.beginWork() {
-		return
-	}
-	symbol, interval := sym.symbol, iv.interval
-	go func() {
-		defer s.e.work.Done()
-		var cs []market.Candle
-		var err error
-		for attempt := 0; attempt < warmAttempts; attempt++ {
-			if cs, err = src.Candles(s.e.ctx, symbol, interval, n); err == nil {
-				break
-			}
-			s.e.log.Warn("warm-up fetch failed", "symbol", symbol, "interval", interval, "err", err)
-			select {
-			case <-time.After(warmBackoff << attempt):
-			case <-s.e.ctx.Done():
-				return
-			}
-		}
-		select {
-		case s.in <- warmup{symbol: symbol, interval: interval, candles: cs}:
-		case <-s.e.ctx.Done():
-		}
-	}()
+	iv.warmN = n
+	s.e.warm.request(s, sym.symbol, iv.interval, n)
 }
 
 func (s *shard) onWarmup(w warmup) {
@@ -317,7 +281,6 @@ func (s *shard) onWarmup(w warmup) {
 	if iv == nil {
 		return
 	}
-	iv.warming = false
 	if w.candles == nil {
 		iv.warmN = 0
 		return

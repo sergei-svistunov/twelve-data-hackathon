@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -18,7 +17,7 @@ func benchShard(b *testing.B, ruleJSON string) (*shard, []Tick) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(func() { db.Close() })
+	b.Cleanup(func() { _ = db.Close() })
 	e := New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
 	r, err := rule.Parse([]byte(ruleJSON))
 	if err != nil {
@@ -26,7 +25,9 @@ func benchShard(b *testing.B, ruleJSON string) (*shard, []Tick) {
 	}
 	r.ID = "r1"
 	s := e.shards[0]
-	s.handle(context.Background(), addSlot{user: "u1", rule: r, symbol: "EVAL:A", state: r.NewState()})
+	go e.committer()
+	b.Cleanup(func() { close(e.commits) })
+	s.handle(&addSlot{user: "u1", rule: r, symbol: "EVAL:A", state: r.NewState()})
 	ticks := make([]Tick, 4096)
 	for i := range ticks {
 		ticks[i] = Tick{Symbol: "EVAL:A", Price: 100 + float64(i%17), TS: time.Unix(baseTS+int64(i), 0).UTC()}
@@ -45,18 +46,13 @@ func BenchmarkTickPath(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			s, ticks := benchShard(b, tc.rule)
-			ctx := context.Background()
 			span := time.Duration(len(ticks)) * time.Second
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if err := s.ticks(ctx, ticks, false); err != nil {
-					b.Fatal(err)
-				}
+				s.ticks(ticks)
 				b.StopTimer()
-				if err := s.flush(ctx, nil); err != nil {
-					b.Fatal(err)
-				}
+				s.commit()
 				for j := range ticks {
 					ticks[j].TS = ticks[j].TS.Add(span)
 				}

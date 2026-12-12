@@ -56,10 +56,10 @@ func TestFiresOnceAndSurvivesRestart(t *testing.T) {
 		t.Fatalf("alerts: %+v", alerts)
 	}
 	e.Stop()
-	db.Close()
+	_ = db.Close()
 
 	db, e, repo = open(t, path)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	defer e.Stop()
 	if err := e.Load(context.Background(), repo); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestFiresOnceAndSurvivesRestart(t *testing.T) {
 
 func TestAlwaysTrueFiresOnce(t *testing.T) {
 	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	defer e.Stop()
 	r := mustRule(t, repo, "r1", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`)
 	e.AddRule("u1", r, nil)
