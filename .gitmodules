@@ -1,0 +1,3 @@
+[submodule "hackathon-backend"]
+	path = hackathon-backend
+	url = https://github.com/twelvedata/hackathon-backend
