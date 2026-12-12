@@ -3,7 +3,7 @@
   "info": {
     "title": "Twelve Data alert engine",
     "version": "1.0.0",
-    "description": "Create rules over market data; the engine watches the market and notifies each user exactly once per firing. A rule fires when its condition becomes true and fires again only after it has been false. Stream rules (price, intraday indicators) run on every tick; daily rules (indicator with interval 1day, or field operands) run on closed daily candles; news rules (a news operand) run once for every news item published after the rule was created and fire once per matching item. A rule cannot mix intraday indicators with daily data. user_id in the path is not authenticated; it only namespaces rules and alerts. All 400 responses are {\"error\": \"<path>: <what to fix>\"} where <path> is the JSON path of the offending part of the request."
+    "description": "Create rules over market data; the engine watches the market and notifies each user exactly once per firing. A rule fires when its condition becomes true and fires again only after it has been false. Stream rules (price, intraday indicators) run on every tick; daily rules (indicator with interval 1day, or field operands) run on closed daily candles; news rules (a news operand) run once for every news item published after the rule was created and fire once per matching item. A rule cannot mix intraday indicators with daily data. user_id in the path is not authenticated; it only namespaces rules and alerts. All 400 responses are `{\"error\": \"<path>: <what to fix>\"}` where `<path>` is the JSON path of the offending part of the request."
   },
   "paths": {
     "/users/{user_id}/rules": {

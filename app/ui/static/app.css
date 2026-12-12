@@ -129,3 +129,5 @@ h2.h5 { font-size: 1rem; font-weight: 650; letter-spacing: .005em; }
   .dialog-foot { border-radius: 0; }
   .rule-card { padding: .9rem 1rem .6rem; }
 }
+.nav-link-api { color: #c5cdd9; font-size: .85rem; text-decoration: none; }
+.nav-link-api:hover { color: #fff; text-decoration: underline; }
