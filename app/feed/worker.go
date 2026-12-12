@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,13 @@ type Worker struct {
 
 func NewWorker(url string, eng *engine.Engine, log *slog.Logger) *Worker {
 	return &Worker{url: url, eng: eng, log: log, refs: map[string]int{}, wake: make(chan struct{}, 1), pending: map[string]bool{}}
+}
+
+var apiKeyParam = regexp.MustCompile(`(?i)(apikey=)[^&\s"]+`)
+
+// redact hides the API key, which travels in the connection URL and can appear in dial errors.
+func redact(err error) string {
+	return apiKeyParam.ReplaceAllString(err.Error(), "${1}REDACTED")
 }
 
 // IsReal reports whether a symbol comes from the WebSocket; EVAL: symbols never do.
@@ -103,7 +111,7 @@ func (w *Worker) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		w.log.Warn("feed session ended", "err", err)
+		w.log.Warn("feed session ended", "err", redact(err))
 		if time.Since(started) > 20*time.Second {
 			backoff = 200 * time.Millisecond
 		}
