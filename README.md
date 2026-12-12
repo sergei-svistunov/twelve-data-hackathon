@@ -9,7 +9,7 @@ cp .env.example .env        # set TD_API_KEY
 go build -o events . && ./events serve --db events.db --addr :8080
 ```
 
-Flags: `--addr` (HTTP, default `:8080`), `--db` (SQLite file), `--pprof` (default `localhost:6060`, empty disables), `--feed` (WebSocket URL; default Twelve Data with `TD_API_KEY`, `off` disables). The API description is served at `GET /openapi.json`, with Swagger UI over it at `/swagger`.
+Flags: `--addr` (HTTP, default `:8080`), `--db` (SQLite file), `--store` (`sqlite`, the default, or `journal`; see "Storage"), `--journal` and `--segment-size` (journal directory, default `journal/` next to `--db`, and segment size, default 64 MiB), `--pprof` (default `localhost:6060`, empty disables), `--feed` (WebSocket URL; default Twelve Data with `TD_API_KEY`, `off` disables), `--tls-host`, `--tls-dir`, `--http-addr` (built-in HTTPS, see Deploy). The API description is served at `GET /openapi.json`, with Swagger UI over it at `/swagger`.
 
 Deploy: `deploy/deploy.sh root@<ip> <host> [sqlite|journal]` builds a `.deb` (`deploy/build-deb.sh`: static binary, systemd unit, `events` system user) and installs it on a Debian/Ubuntu host. The service has `Restart=always`, so `kill -9` brings it back in about a second. The engine terminates TLS itself: `serve --tls-host <host>` gets a Let's Encrypt certificate (TLS-ALPN or HTTP-01 on `--http-addr :80`, which otherwise redirects to HTTPS) and keeps it in `--tls-dir` (`/var/lib/events/certs`), so restarts reuse it. Host, store and `TD_API_KEY` live in `/etc/events/env`; the key is copied from the local `.env` on the first deploy, and `WIPE=1` gives the empty start a store switch needs. `deploy/host-setup.sh` hardens and tunes a fresh host once: package upgrade, ufw (22/80/443 only), key-only SSH, fail2ban, BBR + `fq`, performance CPU governor, shallow C-states, no I/O scheduler on the SSDs. The live instance, https://<host>, runs on a dedicated server (i7-7700, datacenter SATA SSDs with power-loss protection, so the fsync behind every alert commit is cheap).
 
@@ -21,19 +21,19 @@ Status is filled in from real runs of the public evals and the tests in this rep
 
 | Level | Status |
 | --- | --- |
-| 1. Daily data (REST rules, `all`/`any`, backtest) | done: public daily evals 13/13 |
-| 2. Stream (WebSocket prices, one alert per crossing) | done: public evals 9/9 on the live feed |
-| 3. Restart (`kill -9`, rules kept, no repeats, stream back within 30 s) | done: public restart evals 3/3 |
+| 1. Daily data (REST rules, `all`/`any`, backtest) | done: public evals level 1 10/10, every case passes (D01-D13, F01-F03) |
+| 2. Stream (WebSocket prices, one alert per crossing) | done: public evals level 2 15/15 on the live feed |
+| 3. Restart (`kill -9`, rules kept, no repeats, stream back within 30 s) | done: public evals level 3 15/15 after `kill -9`, with either store; a kill harness (thousands of alerts, 10 kills at 0.3-1.5 s intervals) finds no lost or repeated alert |
 | 4. Indicators on the stream | done: sma, ema, rsi, macd, bbands, roc from tick-built candles; within 0.015% of the API on 5min BTC/USD and EUR/USD (golden fixtures in `app/market/testdata`) |
-| 5. Stream at scale | load-tested: 100k rules on 10k symbols at 50k ticks/s with 5,000-alert storms, alert latency max under 0.5 s, memory flat (see "Stream at scale") |
+| 5. Stream at scale | load-tested: 100k rules on 10k symbols at 50k ticks/s with 5,000-alert storms, alert latency max under 0.5 s, memory flat (see "Stream at scale"); with `--store journal` the live server takes 29k single-tick `/eval/ticks` requests/s (see "Storage") |
 | 6. Fundamentals | done: backtest (public F01-F03 3/3) and live daily rules with `field` operands |
 | 7. Credit budget under load | done: live daily rules polled once per symbol after each daily close, `/time_series` and indicators batched 120 symbols per credit, one process-wide credit budget (590/min, 40 reserved for interactive work, follows `Api-Credits-Left`, waits for the next minute on `429`) |
 | 8. News and earnings | done: earnings through `field` on live daily rules (e.g. `earnings.earnings.0.surprise_prc`); a `news` operand fires once per press release published after the rule was created, polled from `/press_releases` |
-| 9. UI | done: `GET /` builds rules as a readable sentence (templates, nested all/any, JSON mode), lists active rules with a 30-day backtest, shows fired alerts live |
+| 9. UI | done: `GET /` lists active rules with a 30-day backtest and shows fired alerts live; a dialog builds a rule as a readable sentence (grouped templates, nested all/any, JSON mode); `/swagger` serves Swagger UI over `/openapi.json` |
 
 ## Rules
 
-A rule is `{name, symbols, condition}`; the condition is `all`, `any` or a comparison `left op right`, nested up to 16 levels. Operands are `value`, `price`, `indicator`, `field` and `news`; operators are `gt`, `gte`, `lt`, `lte`, `crosses_above`, `crosses_below`. The condition is evaluated independently for each symbol of the rule. See `/openapi.json` for the full schema.
+A rule is `{name, symbols, condition}`; the condition is `all`, `any` or a comparison `left op right`, nested up to 16 levels. Operands are `value`, `price`, `indicator`, `field` and `news`; operators are `gt`, `gte`, `lt`, `lte`, `crosses_above`, `crosses_below`. The condition is evaluated independently for each symbol of the rule. See `/openapi.json` (or `/swagger`) for the full schema.
 
 A rule is a **stream** rule unless it uses a daily indicator (`1day` or longer) or a `field`; those are **daily** rules. A rule with a `news` operand is a **news** rule. Mixing intraday indicators with daily data in one rule is rejected with a `400` that says to create two rules. Every `400` is `{"error": "<json path>: <what to fix>"}`, for example `condition.all[1].left.indicator.interval: unsupported interval "13min" (supported: ...)`; unknown routes and methods answer JSON `404`/`405` too. Symbols are kept as sent and matched to the feed ignoring case (`eur/usd` gets `EUR/USD` ticks, and mixed-case Twelve Data symbols such as `SUPERf/USD` work); `EVAL:` names are matched exactly.
 
@@ -57,7 +57,7 @@ Symbols the server refuses in `subscribe-status` (`fails`, e.g. "You are not aut
 
 ## Stream at scale
 
-A shard handles every message already queued before it commits, and one committer goroutine merges the pending writes of all shards into one transaction, so one fsync covers the alerts of many ticks and shards; the busier the stream, the larger the batches. A rule's state is written only when it changes. For WebSocket events `triggered_at` is the moment the event arrived: the feed `timestamp` is the minute the price belongs to, not the moment of the price, and the organizers measure level 5 latency from arrival to `detected_at` (Slack, 2026-12-12). Candles still bucket by the feed minute. An event stamped with an older minute than one already seen is a correction to a closed candle's close: it replaces that close and the indicators are rebuilt, but it is not a new price and evaluates no rules. `detected_at` is the arrival time plus the elapsed monotonic time, so a wall-clock step cannot show up as latency. `EVAL:` ticks keep their own timestamp. `detected_at` is the moment the tick was received plus the elapsed monotonic time, so a wall-clock step cannot show up as latency; detection latency proper (receipt to commit) is what the load test reports.
+A shard handles every message already queued before it commits, so one commit covers the alerts of many ticks; the busier the stream, the larger the batches. With SQLite one committer goroutine merges the pending writes of all shards into one transaction; with the journal every shard encodes and commits its own batch and the journal's writer puts concurrent commits under one fsync (see "Storage"). A rule's state is written only when it changes. For WebSocket events `triggered_at` is the moment the event arrived: the feed `timestamp` is the minute the price belongs to, not the moment of the price, and the organizers measure level 5 latency from arrival to `detected_at` (Slack, 2026-12-12). Candles still bucket by the feed minute. An event stamped with an older minute than one already seen is a correction to a closed candle's close: it replaces that close and the indicators are rebuilt, but it is not a new price and evaluates no rules. `EVAL:` ticks keep their own timestamp. `detected_at` is the moment the tick was received plus the elapsed monotonic time, so a wall-clock step cannot show up as latency; detection latency proper (receipt to commit) is what the load test reports.
 
 `./events loadtest` drives the real engine in-process (`--mode direct` like the feed worker, `--mode ws` through the WebSocket worker against a local simulated Twelve Data server, `--mode sync` like `/eval/ticks`) and prints ticks/s, alerts/s, heap and RSS every second and the receipt-to-commit latency at the end. Results on a 32-thread machine (GOGC=100):
 
@@ -75,7 +75,27 @@ Before batching the same 100k-rule flood reached 1,500 ticks/s with 18 s latency
 
 Each (rule, symbol) slot keeps an edge state: whether the condition was true at the previous evaluation, and for each `crosses_*` comparison the previous relation of left to right. A rule fires only when the condition is true and was not true before. Every comparison is evaluated on every step, with no short-circuit, so crossing memory never goes stale.
 
-An alert and the edge state that produced it are written in **one SQLite transaction** (WAL, `synchronous=FULL`, one writer connection), and `POST /eval/ticks` answers `200` only after that commit. After `kill -9` the state loaded from disk therefore either contains the alert and the "already fired" flag, or neither. The state that changes without an alert (condition went false again, crossing memory) is flushed every second and with every alert commit; a stale copy can only make the engine more conservative, never fire a second time. Alert ids are random and unique in the table.
+An alert and the edge state that produced it are written in **one atomic commit** of the store (one SQLite transaction, or one journal record fsynced before it is acknowledged; see "Storage"), and `POST /eval/ticks` answers `200` only after that commit. After `kill -9` the state loaded from disk therefore either contains the alert and the "already fired" flag, or neither. The state that changes without an alert (condition went false again, crossing memory) is committed with the batch that changed it too, so a reset "already fired" flag cannot be lost and swallow the next firing. Feed candles are flushed at least every second; `/eval/ticks` candles are committed before the `200`. Alert ids are random and unique.
+
+## Storage
+
+Everything committed with alerts goes through one interface, `store.Store` (`app/store`): `Commit(batch)` makes the alerts, rule edge states, per-symbol timestamps, candles and daily/news progress of a batch durable together, or none of them. There are two implementations, chosen with `--store`; rules themselves stay in SQLite with both.
+
+- `sqlite` (default): one transaction per batch on the SQLite database (WAL, `synchronous=FULL`, one writer connection, prepared statements).
+- `journal` (`app/platform/journal`): an append-only log in segment files. A batch is one record, framed as length + CRC32C. One writer goroutine appends the records of all concurrent commits and fsyncs once before any of them is acknowledged (group commit); the shards encode their batches themselves, in parallel. At startup the whole log is replayed into memory: rule states, candles and an index of alerts by user; alerts are read back from the log for `GET /alerts`. A record cut short at the end of the last segment (a write torn by a crash) is truncated; a bad record anywhere else, or one followed by intact records, stops the start instead of dropping acknowledged data. A lock on the directory keeps a second process out, and any write error stops the journal (fail-stop: systemd restarts the service and replay restores the last acknowledged state).
+
+Switching stores is one-way and refused while the other store holds data. Both pass the same conformance test (`app/store/conformance_test.go`), the public evals including level 3, and a kill harness with 64 KB segments (many segment rollovers) and 10 kills per run.
+
+Measured on the live server (i7-7700, GOGC=100) against `/eval/ticks`, one tick per request unless noted:
+
+| Concurrent clients | `--store journal` | `--store sqlite` |
+| --- | --- | --- |
+| 1 | 2,887 requests/s, p99 0.41 ms | 1,495 requests/s |
+| 16 | 14,427 requests/s | 2,509 requests/s |
+| 64 | 29,160 requests/s, p99 3.4 ms | 2,841 requests/s, p99 64 ms |
+| 16, batches of 100 ticks | 256,000 ticks/s | 7,600 ticks/s |
+
+The journal pays at startup and in memory instead: replay takes about 0.6 s per 100 MB of journal (about 3 s for 495 MB; SQLite starts in 0.2 s), and the state lives in RAM (RSS 253 MB after that 495 MB replay).
 
 A tick for an `EVAL:` symbol that is older than the previous one is rejected with `400` before anything is applied; the last timestamp per symbol is persisted.
 
@@ -109,7 +129,7 @@ A news rule uses the `news` operand, which is `1` when the item being evaluated 
 
 ## Security notes
 
-`user_id` in the URL is not authenticated: the task defines the API this way and its checks create arbitrary users without credentials. The path only namespaces data (every query filters by it). `POST /eval/ticks` is public too: the organizers dropped the bearer-token requirement, and it only accepts `EVAL:` symbols, so it cannot inject ticks for real market symbols. The API key is read from the environment, is never logged (it is redacted from connection errors) and `.env` is gitignored.
+`user_id` in the URL is not authenticated: the task defines the API this way and its checks create arbitrary users without credentials. The path only namespaces data (every query filters by it). `POST /eval/ticks` is public too: the organizers dropped the bearer-token requirement, and it only accepts `EVAL:` symbols, so it cannot inject ticks for real market symbols. The API key is read from the environment, is never logged (it is redacted from connection errors) and `.env` is gitignored. Not hardened against resource abuse within the hackathon's scope: rules have size and nesting limits but no cap on distinct indicators per rule, there is no per-user cap on rules, and junk `EVAL:` symbols can fill the 10,000-symbol bound of `/eval/ticks`.
 
 ## Layout
 
