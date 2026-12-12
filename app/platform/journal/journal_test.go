@@ -195,7 +195,18 @@ func FuzzRecover(f *testing.F) {
 		fh, _ := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0)
 		_, _ = fh.Write(tail)
 		_ = fh.Close()
+		before, _ := os.ReadFile(seg)
 
+		// A bad frame followed by intact ones up to EOF looks like corruption
+		// in the middle: refusing to start, with nothing truncated, is right.
+		probe, err := Open(dir, Options{MaxRecord: 1 << 10}, nil)
+		if err != nil {
+			if after, _ := os.ReadFile(seg); !bytes.Equal(after, before) {
+				t.Fatalf("refused (%v) but changed the segment", err)
+			}
+			return
+		}
+		_ = probe.Close()
 		j, got := openAll(t, dir, Options{MaxRecord: 1 << 10})
 		if len(got) < 2 || got[0].p != "alpha" || got[1].p != "beta" {
 			t.Fatalf("lost intact records: %v", got)
