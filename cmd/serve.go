@@ -19,6 +19,7 @@ import (
 	"events/app/engine"
 	"events/app/eval"
 	"events/app/feed"
+	"events/app/openapi"
 	"events/app/platform/config"
 	rt "events/app/platform/runtime"
 	"events/app/platform/server"
@@ -93,6 +94,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker})).Register(api)
 	alert.NewController(alert.NewRepository(db)).Register(api)
 	eval.NewController(evalSvc, token).Register(api)
+	openapi.NewController().Register(api)
 
 	srv := &http.Server{Addr: addr, Handler: router, ReadHeaderTimeout: 5 * time.Second}
 	if pprofAddr != "" {
