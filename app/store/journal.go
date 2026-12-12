@@ -153,6 +153,9 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	// Once queued the batch may be written whatever the caller's context
+	// says, so wait for the outcome: an error must mean it was not committed,
+	// or a caller that retries would write it twice.
 	select {
 	case err := <-r.done:
 		// The writer is done with the payload: decoding copies what it keeps.
@@ -160,9 +163,12 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 		payloadPool.Put(buf)
 		return err
 	case <-s.done:
-		return errors.New("store: journal closed")
-	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case err := <-r.done: // written just before the writer stopped
+			return err
+		default:
+			return errors.New("store: journal closed")
+		}
 	}
 }
 

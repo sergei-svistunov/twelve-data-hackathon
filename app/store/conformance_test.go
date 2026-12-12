@@ -154,3 +154,23 @@ func testConformance(t *testing.T, open opener) {
 		t.Fatalf("orphans: %v", got)
 	}
 }
+
+// A first commit that fails (here: its context is canceled) must not leave the
+// store unable to commit.
+func TestSQLiteRecoversFromAFailedFirstCommit(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	st := NewSQLite(db)
+	defer func() { _ = st.Close() }()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := st.Commit(canceled, &Batch{Alerts: []alert.Alert{mkAlert("a1", "u1", 1)}}); err == nil {
+		t.Fatal("a commit with a canceled context succeeded")
+	}
+	if err := st.Commit(context.Background(), &Batch{Alerts: []alert.Alert{mkAlert("a2", "u1", 2)}}); err != nil {
+		t.Fatalf("the next commit: %v", err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"events/app/alert"
@@ -18,8 +19,8 @@ import (
 type SQLite struct {
 	db *sqlite.DB
 
-	once  sync.Once
-	err   error
+	mu    sync.Mutex
+	ready atomic.Bool
 	stmts [nStmts]*sql.Stmt
 }
 
@@ -52,22 +53,37 @@ var sqls = [nStmts]string{
 
 func NewSQLite(db *sqlite.DB) *SQLite { return &SQLite{db: db} }
 
-func (s *SQLite) prepare(ctx context.Context) error {
-	s.once.Do(func() {
-		for i, q := range sqls {
-			if s.stmts[i], s.err = s.db.W.PrepareContext(ctx, q); s.err != nil {
-				return
-			}
+// prepare compiles the statements on first use. A failure is not kept: the
+// next commit tries again, so a transient error cannot fail every later one.
+// The caller's context is not used, a canceled caller must not poison it.
+func (s *SQLite) prepare() error {
+	if s.ready.Load() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ready.Load() {
+		return nil
+	}
+	for i, q := range sqls {
+		if s.stmts[i] != nil {
+			continue
 		}
-	})
-	return s.err
+		st, err := s.db.W.PrepareContext(context.Background(), q)
+		if err != nil {
+			return err
+		}
+		s.stmts[i] = st
+	}
+	s.ready.Store(true)
+	return nil
 }
 
 func (s *SQLite) Commit(ctx context.Context, b *Batch) error {
 	if b.Empty() {
 		return nil
 	}
-	if err := s.prepare(ctx); err != nil {
+	if err := s.prepare(); err != nil {
 		return err
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -220,6 +236,8 @@ func (s *SQLite) AlertsSince(ctx context.Context, user string, since time.Time) 
 
 // Close releases the prepared statements; the database belongs to the caller.
 func (s *SQLite) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, st := range s.stmts {
 		if st != nil {
 			_ = st.Close()

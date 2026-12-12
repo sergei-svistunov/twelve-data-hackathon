@@ -244,3 +244,30 @@ func TestJournalDeleteRuleDropsOnlyItsState(t *testing.T) {
 		t.Fatalf("after deleting r1: %+v", got)
 	}
 }
+
+// An error from Commit must mean the batch was not committed, whatever the
+// context did, or a caller that retries would write it twice.
+func TestJournalCommitErrorMeansNotWritten(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenJournal(JournalOptions{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	ok := 0
+	for i := range 200 {
+		a := alert.Alert{ID: fmt.Sprintf("a%d", i), UserID: "u1", RuleID: "r1", Symbol: "EVAL:A", TriggeredAt: time.Unix(1, 0), DetectedAt: time.Unix(int64(i+1), 0), Stored: []byte(`{"price":1}`)}
+		if st.Commit(canceled, &Batch{Alerts: []alert.Alert{a}}) == nil {
+			ok++
+		}
+	}
+	got, err := st.AlertsSince(ctx, "u1", time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != ok {
+		t.Fatalf("%d commits reported success, %d alerts stored", ok, len(got))
+	}
+}
