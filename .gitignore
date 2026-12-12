@@ -11,3 +11,4 @@ new.txt
 /events
 .claude/worktrees/
 events-*
+/deploy/events.linux

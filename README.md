@@ -11,6 +11,8 @@ go build -o events . && ./events serve --db events.db --addr :8080
 
 Flags: `--addr` (HTTP, default `:8080`), `--db` (SQLite file), `--pprof` (default `localhost:6060`, empty disables), `--feed` (WebSocket URL; default Twelve Data with `TD_API_KEY`, `off` disables). The API description is served at `GET /openapi.json`.
 
+Deploy: `deploy/deploy.sh root@<ip> [domain]` builds a static binary and installs it on a Debian/Ubuntu host as a systemd service (`Restart=always`, so `kill -9` brings it back in about a second) behind Caddy with automatic HTTPS (domain defaults to `<ip>.sslip.io`). The engine listens on loopback only; `TD_API_KEY` is copied from the local `.env` on the first deploy. The live instance runs on a dedicated server (i7-7700, datacenter SATA SSDs with power-loss protection, so the fsync behind every alert commit is cheap).
+
 Tests: `go test -race ./...`. Public evals: `python3 run_evals.py --url http://localhost:8080` (from the task repository's `evals/`).
 
 ## Levels

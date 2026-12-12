@@ -1,0 +1,23 @@
+[Unit]
+Description=Twelve Data alert engine
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=events
+Group=events
+StateDirectory=events
+WorkingDirectory=/var/lib/events
+EnvironmentFile=/etc/events/env
+ExecStart=/usr/local/bin/events serve --addr 127.0.0.1:8080 --db /var/lib/events/events.db --pprof localhost:6060
+# Level 3 demo: kill -9, then the engine must be back and streaming within 30 s.
+Restart=always
+RestartSec=1
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
