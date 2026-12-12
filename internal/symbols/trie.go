@@ -40,7 +40,12 @@ type Trie struct {
 	nodes int
 }
 
+// NewTrie panics unless r came from NewSymbols: the trie merges placeholder
+// bytes, and an exact-match registry would hand out IDs inconsistent with that.
 func (r *Registry) NewTrie() *Trie {
+	if !r.canon {
+		panic("symbols: NewTrie requires a NewSymbols registry")
+	}
 	return &Trie{r: r, jump: make([]uint32, K*K), arena: make([]uint32, K*1024), nodes: 1}
 }
 

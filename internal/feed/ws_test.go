@@ -20,7 +20,7 @@ func TestClientAgainstSim(t *testing.T) {
 	e := engine.New(4, func(*engine.Alert) {})
 	e.Start()
 	defer e.Stop()
-	syms := symbols.New()
+	syms := symbols.NewSymbols()
 	c := NewClient(Config{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), Subscribe: []string{`{"action":"subscribe"}`}}, e, syms)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

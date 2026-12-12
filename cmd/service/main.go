@@ -63,7 +63,7 @@ func main() {
 		log.Printf("sim feed: %d symbols, %d msg/s x %d conns", *simSyms, *simRate, *simConns)
 	}
 
-	syms := symbols.New()
+	syms := symbols.NewSymbols()
 	hub := alerts.NewHub()
 	eng := engine.New(*shards, hub.Publish)
 	eng.Start()

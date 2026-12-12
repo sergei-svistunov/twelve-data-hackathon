@@ -40,7 +40,7 @@ func TestTrieRoundTripRealSymbols(t *testing.T) {
 	if len(keys) < 190000 {
 		t.Fatalf("only %d keys", len(keys))
 	}
-	r := New()
+	r := NewSymbols()
 	tr := r.NewTrie()
 	ids := make(map[uint32]string, len(keys))
 	for _, k := range keys {
@@ -67,7 +67,7 @@ func TestTrieRoundTripRealSymbols(t *testing.T) {
 }
 
 func TestTrieEdgeCases(t *testing.T) {
-	r := New()
+	r := NewSymbols()
 	tr := r.NewTrie()
 	for _, bad := range []string{"", string(make([]byte, MaxLen+1))} {
 		if _, ok := tr.ID([]byte(bad)); ok {
@@ -191,7 +191,7 @@ func BenchmarkInsert(b *testing.B) {
 		b.Run("impl="+name, func(b *testing.B) {
 			var l lookuper
 			reset := func() {
-				r := New()
+				r := NewSymbols()
 				if name == "map" {
 					l = mapImpl{r.NewCache()}
 				} else {
@@ -212,5 +212,12 @@ func BenchmarkInsert(b *testing.B) {
 				i++
 			}
 		})
+	}
+}
+
+func TestExactRegistryDoesNotMerge(t *testing.T) {
+	r := New()
+	if r.Intern("bob$") == r.Intern("bob%") {
+		t.Fatal("exact registry merged distinct names")
 	}
 }
