@@ -63,18 +63,17 @@ func (m *macd) Push(c float64) {
 	m.sig.Push(m.line)
 }
 
+// Value: like TA-Lib, all three lines first exist together, once the signal
+// line has its slow+signal-1 closes; before that the indicator has not
+// enough candles and comparisons with it are false.
 func (m *macd) Value(output string) (float64, bool) {
-	if m.count < m.slow {
+	if m.count < m.slow || !m.sig.ready() {
 		return 0, false
 	}
 	switch output {
-	case "macd_signal", "macd_hist":
-		if !m.sig.ready() {
-			return 0, false
-		}
-		if output == "macd_signal" {
-			return m.sig.val, true
-		}
+	case "macd_signal":
+		return m.sig.val, true
+	case "macd_hist":
 		return m.line - m.sig.val, true
 	}
 	return m.line, true

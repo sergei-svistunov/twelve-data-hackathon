@@ -88,7 +88,11 @@ type Price struct{}
 func (Price) Eval(env Env) (float64, bool) { return env.Price() }
 
 func parsePrice(raw json.RawMessage, path string) (Operand, error) {
-	if s := strings.TrimSpace(string(raw)); s != "{}" && s != "null" {
+	if strings.TrimSpace(string(raw)) == "null" {
+		return Price{}, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil || len(obj) > 0 {
 		return nil, fmt.Errorf("%s: must be an empty object {}", path)
 	}
 	return Price{}, nil

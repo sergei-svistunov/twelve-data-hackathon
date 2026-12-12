@@ -42,7 +42,7 @@ func TestCalculators(t *testing.T) {
 			{1, "lower_band", 0, false}, {3, "lower_band", 0, true},
 		}},
 		{"macd", Params{"fast_period": 2, "slow_period": 3, "signal_period": 2}, []step{
-			{1, "macd", 0, false}, {2, "macd", 0, false}, {3, "macd", 0.5, true},
+			{1, "macd", 0, false}, {2, "macd", 0, false}, {3, "macd", 0, false},
 			{4, "macd_signal", 0.5, true}, {5, "macd_hist", 0, true},
 		}},
 	}

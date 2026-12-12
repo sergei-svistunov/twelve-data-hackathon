@@ -110,6 +110,11 @@ func (w *warmer) next() (warmKey, *warmReq, time.Duration) {
 	var br *warmReq
 	wait := time.Duration(0)
 	for k, r := range w.pending {
+		// One fetch per (symbol, interval) at a time, so cancel always
+		// finds the one in flight; the next starts when it is done.
+		if w.inflight[k] != nil {
+			continue
+		}
 		if d := r.notBefore.Sub(now); d > 0 {
 			if wait == 0 || d < wait {
 				wait = d
@@ -165,11 +170,17 @@ func (w *warmer) loop() {
 		}
 		canceled := r.canceled
 		if err != nil && !canceled {
-			if _, dup := w.pending[k]; !dup {
+			if p := w.pending[k]; p != nil {
+				p.n = max(p.n, r.n)
+			} else {
 				w.pending[k] = r
 			}
 		}
 		w.mu.Unlock()
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
 		if canceled {
 			continue
 		}
