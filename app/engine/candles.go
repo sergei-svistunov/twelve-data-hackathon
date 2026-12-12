@@ -150,7 +150,7 @@ func (iv *ivState) onClose(c market.Candle) {
 // rebuilds the indicators from the corrected history.
 func (iv *ivState) correct(ts int64, price float64) bool {
 	n := len(iv.hist)
-	if n == 0 || market.Bucket(ts, iv.secs) != iv.hist[n-1].ts || market.Bucket(ts, 60) < market.Bucket(iv.closedLast, 60) {
+	if n == 0 || iv.builder.Bucket(ts) != iv.hist[n-1].ts || market.Bucket(ts, 60) < market.Bucket(iv.closedLast, 60) {
 		return false
 	}
 	iv.hist[n-1].close = price
@@ -179,6 +179,11 @@ func (iv *ivState) seed(cs []market.Candle) {
 	last := int64(-1)
 	if len(cs) > 0 {
 		last = cs[len(cs)-1].TS
+		// Build on the API's grid from here on; candles closed on the old
+		// grid would overlap the fetched ones, so they are dropped.
+		if iv.builder.Align(last, iv.lastTick) {
+			iv.hist = iv.hist[:0]
+		}
 	}
 	merged := make([]closeRec, 0, len(cs)+len(iv.hist))
 	for _, c := range cs {

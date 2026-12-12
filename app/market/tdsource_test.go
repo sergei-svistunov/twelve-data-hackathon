@@ -71,3 +71,12 @@ func TestTDSourceErrors(t *testing.T) {
 		t.Fatal("want an error for a daily interval")
 	}
 }
+
+func TestTDSourceDropsInProgressCandleOffTheUTCGrid(t *testing.T) {
+	// A stock's 1h candles start at :30; at 20:10 the 19:30 one is still open.
+	f := &fakeSeries{rows: []twelvedata.Candle{{Date: "2026-12-11 18:30:00", Close: 1}, {Date: "2026-12-11 19:30:00", Close: 2}}}
+	got, err := sourceAt(f, "2026-12-11T20:10:00Z").Candles(context.Background(), "AAPL", "1h", 5)
+	if err != nil || len(got) != 1 || got[0].Close != 1 {
+		t.Fatalf("got %+v, %v: want only the 18:30 candle", got, err)
+	}
+}

@@ -145,20 +145,10 @@ func (w *warmer) loop() {
 			continue
 		}
 		cs, err := w.e.Candles.Candles(ctx, k.symbol, k.interval, r.n)
-		w.mu.Lock()
-		if w.inflight[k] == r {
-			delete(w.inflight, k)
-		}
-		canceled := r.canceled
-		w.mu.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
-		if canceled {
-			continue
-		}
 		if err != nil {
-			w.e.log.Warn("warm-up fetch failed", "symbol", k.symbol, "interval", k.interval, "attempt", r.attempt+1, "err", err)
 			// Quick retries first, then one every warmSlow for as long as a
 			// rule needs the history (cancel drops it when the rules go).
 			delay := warmSlow
@@ -166,11 +156,25 @@ func (w *warmer) loop() {
 				delay = warmBackoff << (r.attempt - 1)
 			}
 			r.notBefore = time.Now().Add(delay)
-			w.mu.Lock()
+		}
+		// One critical section: a cancel either sees the request in flight
+		// or finds it gone for good, never re-queued behind its back.
+		w.mu.Lock()
+		if w.inflight[k] == r {
+			delete(w.inflight, k)
+		}
+		canceled := r.canceled
+		if err != nil && !canceled {
 			if _, dup := w.pending[k]; !dup {
 				w.pending[k] = r
 			}
-			w.mu.Unlock()
+		}
+		w.mu.Unlock()
+		if canceled {
+			continue
+		}
+		if err != nil {
+			w.e.log.Warn("warm-up fetch failed", "symbol", k.symbol, "interval", k.interval, "attempt", r.attempt, "err", err)
 			continue
 		}
 		select {

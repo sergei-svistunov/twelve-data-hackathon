@@ -361,3 +361,25 @@ func TestWarmUpMergesLocalCandles(t *testing.T) {
 		t.Fatalf("sma(3, 8) = (%v, %v), want 5.5", v, ok)
 	}
 }
+
+func TestWarmUpAdoptsTheAPIGrid(t *testing.T) {
+	iv := newIvState("AAPL", "1h", 3600)
+	h := func(hh, mm int) int64 { return int64(hh*3600 + mm*60) }
+	iv.lastTick = h(20, 5)
+	iv.builder.Update(h(20, 5), 9)
+	iv.hist = []closeRec{{ts: h(19, 0), close: 8}} // closed on the UTC grid before the warm-up came
+	ind := &rule.Indicator{Name: "sma", Params: map[string]float64{"time_period": 2}, Key: "k"}
+	e := &calcEntry{ind: ind}
+	iv.calcs = []*calcEntry{e}
+	iv.seed([]market.Candle{{TS: h(17, 30), Close: 1}, {TS: h(18, 30), Close: 3}})
+	want := []closeRec{{h(17, 30), 1}, {h(18, 30), 3}}
+	if !slices.Equal(iv.hist, want) {
+		t.Fatalf("hist %+v, want only the API's :30 candles", iv.hist)
+	}
+	if c, ok := iv.builder.Open(); !ok || c.TS != h(19, 30) {
+		t.Fatalf("open candle %+v, want the 19:30 one", c)
+	}
+	if closed, ok := iv.builder.Update(h(20, 30), 10); !ok || closed.TS != h(19, 30) {
+		t.Fatalf("closed %+v: the next candle closes at 20:30", closed)
+	}
+}

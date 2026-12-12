@@ -2,7 +2,9 @@ package twelvedata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -301,4 +303,72 @@ func TestCanceledCallerLeavesBatchToOthers(t *testing.T) {
 	if err := <-errc; err != nil {
 		t.Fatalf("the other caller must still get its answer: %v", err)
 	}
+}
+
+func TestAbandonedBatchIsNotJoined(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"values":[{"datetime":"2026-12-11","close":"3"}],"status":"ok"}`)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", Limiter: NewTokenBucket(6000, 100)})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _, _ = c.TimeSeries(ctx, "AAA", "1day", 1); close(done) }()
+	time.Sleep(5 * time.Millisecond)
+	cancel()
+	<-done
+	time.Sleep(5 * time.Millisecond) // the AfterFunc runs in its own goroutine
+	if _, err := c.TimeSeries(context.Background(), "BBB", "1day", 1); err != nil {
+		t.Fatalf("a live caller after every other caller left: %v", err)
+	}
+}
+
+func TestLongSymbolsSplitBatches(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(tdtestBatch(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if len(r.URL.RawQuery) > 8000 {
+			w.WriteHeader(http.StatusRequestURITooLong)
+			return
+		}
+		_, _ = io.WriteString(w, `{"values":[{"datetime":"2026-12-11","close":"3"}],"status":"ok"}`)
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, APIKey: "k", Limiter: NewTokenBucket(6000, 100)})
+	var wg sync.WaitGroup
+	var failed atomic.Int32
+	for i := range MaxBatch {
+		wg.Go(func() {
+			sym := fmt.Sprintf("%03d", i) + strings.Repeat("/", 61)
+			if _, err := c.TimeSeries(context.Background(), sym, "1day", 1); err != nil {
+				failed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if failed.Load() != 0 || calls.Load() < 2 {
+		t.Fatalf("%d failed in %d calls: 120 symbols of 64 encoded-heavy bytes must split below the URL limit", failed.Load(), calls.Load())
+	}
+}
+
+// tdtestBatch counts one call per HTTP request and answers a batch keyed by symbol.
+func tdtestBatch(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		h(rec, r)
+		if rec.Code != http.StatusOK {
+			w.WriteHeader(rec.Code)
+			return
+		}
+		syms := strings.Split(r.URL.Query().Get("symbol"), ",")
+		if len(syms) == 1 {
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		}
+		out := map[string]json.RawMessage{}
+		for _, s := range syms {
+			out[s] = rec.Body.Bytes()
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
 }

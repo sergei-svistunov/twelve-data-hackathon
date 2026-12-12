@@ -45,7 +45,7 @@ func (s *TDSource) Candles(ctx context.Context, symbol, interval string, n int) 
 	if err != nil {
 		return nil, fmt.Errorf("time_series %s %s: %w", symbol, interval, err)
 	}
-	current := Bucket(s.Now().Unix(), secs)
+	now := s.Now().Unix()
 	out := make([]Candle, 0, len(rows))
 	for _, r := range rows {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Date, time.UTC)
@@ -55,7 +55,8 @@ func (s *TDSource) Candles(ctx context.Context, symbol, interval string, n int) 
 		if err != nil {
 			return nil, fmt.Errorf("time_series %s %s: bad datetime %q", symbol, interval, r.Date)
 		}
-		if t.Unix() >= current {
+		// By its own start: the API's grid may be off the UTC one.
+		if t.Unix()+secs > now {
 			continue
 		}
 		out = append(out, Candle{TS: t.Unix(), Open: r.Open, High: r.High, Low: r.Low, Close: r.Close})

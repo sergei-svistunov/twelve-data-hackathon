@@ -194,3 +194,25 @@ func BenchmarkPush(b *testing.B) {
 		})
 	}
 }
+
+func TestBuilderAlignsToTheAPIGrid(t *testing.T) {
+	b := NewBuilder(3600)
+	at := func(h, m int) int64 { return int64(h*3600 + m*60) }
+	b.Update(at(20, 5), 1)
+	if !b.Align(at(18, 30), at(20, 5)) {
+		t.Fatal("a :30 grid differs from the UTC one")
+	}
+	if c, _ := b.Open(); c.TS != at(19, 30) {
+		t.Fatalf("open candle at %d, want re-keyed to 19:30", c.TS)
+	}
+	if _, closed := b.Update(at(20, 29), 2); closed {
+		t.Fatal("20:29 is still in the 19:30 candle")
+	}
+	c, closed := b.Update(at(20, 30), 3)
+	if !closed || c.TS != at(19, 30) || c.Close != 2 {
+		t.Fatalf("closed %v %+v: want the 19:30 candle closing at 2", closed, c)
+	}
+	if b.Align(at(10, 30), at(20, 30)) {
+		t.Fatal("same grid: no change")
+	}
+}

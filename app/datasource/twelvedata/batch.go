@@ -17,6 +17,11 @@ const (
 	MaxBatch = 120
 	// batchWindow is how long the first request of a batch waits for others.
 	batchWindow = 50 * time.Millisecond
+	// maxSymbolsQuery bounds the encoded symbol list: the API's nginx answers
+	// 414 for long URLs (22 KB failed, 8 KB passed).
+	maxSymbolsQuery = 6000
+	// maxBatchRows bounds the rows of one answer (about 120 bytes each).
+	maxBatchRows = 200_000
 )
 
 // batch collects requests to one endpoint that differ only in symbol and
@@ -25,7 +30,7 @@ const (
 type batch struct {
 	key, endpoint string
 	q             url.Values
-	size          int
+	size, qlen    int
 	prio          Priority
 	syms          []string
 	waiters       map[string][]*batchWaiter
@@ -71,6 +76,7 @@ func (c *Client) fetch(ctx context.Context, endpoint string, q url.Values, symbo
 	}
 	if _, ok := b.waiters[symbol]; !ok {
 		b.syms = append(b.syms, symbol)
+		b.qlen += len(url.QueryEscape(symbol)) + 3
 	}
 	b.waiters[symbol] = append(b.waiters[symbol], w)
 	b.size = max(b.size, size)
@@ -81,11 +87,20 @@ func (c *Client) fetch(ctx context.Context, endpoint string, q url.Values, symbo
 		bt.mu.Lock()
 		b.live--
 		if b.live == 0 {
+			// Nobody is left: the call is canceled, and later callers must
+			// open a fresh batch rather than join this one.
+			if !b.sent {
+				b.sent = true
+				if bt.open[b.key] == b {
+					delete(bt.open, b.key)
+				}
+				b.timer.Stop()
+			}
 			b.cancel()
 		}
 		bt.mu.Unlock()
 	}))
-	full := len(b.syms) == MaxBatch
+	full := len(b.syms) == MaxBatch || b.qlen >= maxSymbolsQuery || len(b.syms)*b.size >= maxBatchRows
 	if full {
 		delete(bt.open, key)
 	}
