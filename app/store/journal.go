@@ -69,12 +69,25 @@ type jreq struct {
 type pair struct{ a, b string }
 
 type memState struct {
-	rules   map[pair]rule.State
+	rules   byRule[rule.State]
 	symbols map[string]int64
 	candles map[pair][]market.Candle // ascending by TS
-	daily   map[pair]string
-	news    map[pair][]string
+	daily   byRule[string]
+	news    byRule[[]string]
 	alerts  map[string][]alertRef // per user, in commit order
+}
+
+// byRule keeps per-(rule, symbol) state grouped by rule, so deleting a rule
+// touches only its own entries.
+type byRule[V any] map[string]map[string]V
+
+func (m byRule[V]) set(id, symbol string, v V) {
+	syms := m[id]
+	if syms == nil {
+		syms = map[string]V{}
+		m[id] = syms
+	}
+	syms[symbol] = v
 }
 
 // alertRef locates an alert: record LSN and index in the record's alerts.
@@ -91,8 +104,8 @@ func OpenJournal(opts JournalOptions) (*Journal, error) {
 	s := &Journal{
 		reqs: make(chan *jreq, maxGroup), stop: make(chan struct{}), done: make(chan struct{}), onFail: opts.OnFail,
 		mem: memState{
-			rules: map[pair]rule.State{}, symbols: map[string]int64{}, candles: map[pair][]market.Candle{},
-			daily: map[pair]string{}, news: map[pair][]string{}, alerts: map[string][]alertRef{},
+			rules: byRule[rule.State]{}, symbols: map[string]int64{}, candles: map[pair][]market.Candle{},
+			daily: byRule[string]{}, news: byRule[[]string]{}, alerts: map[string][]alertRef{},
 		},
 	}
 	var replay decoder
@@ -127,7 +140,10 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 		return err
 	}
 	if len(p) > journal.DefaultMaxRecord {
-		return fmt.Errorf("store: batch of %d bytes exceeds the %d-byte record limit", len(p), journal.DefaultMaxRecord)
+		// Retrying cannot succeed (the pending batch only grows): stop.
+		err := fmt.Errorf("store: batch of %d bytes exceeds the %d-byte record limit", len(p), journal.DefaultMaxRecord)
+		s.fail(err)
+		return err
 	}
 	r := &jreq{payload: p, done: make(chan error, 1)}
 	select {
@@ -234,27 +250,15 @@ func (s *Journal) fail(err error) {
 // apply is the one state transition, for live commits and for replay.
 func (m *memState) apply(r *record, lsn uint64) {
 	for _, id := range r.DeleteRules {
-		for k := range m.rules {
-			if k.a == id {
-				delete(m.rules, k)
-			}
-		}
-		for k := range m.daily {
-			if k.a == id {
-				delete(m.daily, k)
-			}
-		}
-		for k := range m.news {
-			if k.a == id {
-				delete(m.news, k)
-			}
-		}
+		delete(m.rules, id)
+		delete(m.daily, id)
+		delete(m.news, id)
 	}
 	for i, a := range r.Alerts {
 		m.alerts[a.User] = append(m.alerts[a.User], alertRef{det: a.Det, lsn: lsn, idx: uint32(i)})
 	}
 	for _, st := range r.RuleStates {
-		m.rules[pair{st.RuleID, st.Symbol}] = st.State
+		m.rules.set(st.RuleID, st.Symbol, st.State)
 	}
 	for _, sy := range r.Symbols {
 		m.symbols[sy.Symbol] = sy.LastTS
@@ -274,10 +278,10 @@ func (m *memState) apply(r *record, lsn uint64) {
 		}
 	}
 	for _, d := range r.Daily {
-		m.daily[pair{d.RuleID, d.Symbol}] = d.LastDate
+		m.daily.set(d.RuleID, d.Symbol, d.LastDate)
 	}
 	for _, n := range r.News {
-		m.news[pair{n.RuleID, n.Symbol}] = n.Seen
+		m.news.set(n.RuleID, n.Symbol, n.Seen)
 	}
 }
 
@@ -297,17 +301,23 @@ func (s *Journal) Load(context.Context) (*State, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st := &State{}
-	for k, v := range s.mem.rules {
-		st.RuleStates = append(st.RuleStates, RuleState{RuleID: k.a, Symbol: k.b, State: rule.State{Fired: v.Fired, Prev: slices.Clone(v.Prev)}})
+	for id, syms := range s.mem.rules {
+		for sym, v := range syms {
+			st.RuleStates = append(st.RuleStates, RuleState{RuleID: id, Symbol: sym, State: rule.State{Fired: v.Fired, Prev: slices.Clone(v.Prev)}})
+		}
 	}
 	for sym, ts := range s.mem.symbols {
 		st.Symbols = append(st.Symbols, SymbolTS{Symbol: sym, LastTS: ts})
 	}
-	for k, v := range s.mem.daily {
-		st.Daily = append(st.Daily, DailyState{RuleID: k.a, Symbol: k.b, LastDate: v})
+	for id, syms := range s.mem.daily {
+		for sym, v := range syms {
+			st.Daily = append(st.Daily, DailyState{RuleID: id, Symbol: sym, LastDate: v})
+		}
 	}
-	for k, v := range s.mem.news {
-		st.News = append(st.News, NewsState{RuleID: k.a, Symbol: k.b, Seen: slices.Clone(v)})
+	for id, syms := range s.mem.news {
+		for sym, v := range syms {
+			st.News = append(st.News, NewsState{RuleID: id, Symbol: sym, Seen: slices.Clone(v)})
+		}
 	}
 	return st, nil
 }

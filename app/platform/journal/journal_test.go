@@ -206,3 +206,23 @@ func FuzzRecover(f *testing.F) {
 		}
 	})
 }
+
+// A torn write only cuts the end of the open segment: a bad record followed
+// by an intact one is corruption, and truncating would drop the acknowledged
+// records after it.
+func TestCorruptionInsideOpenSegmentRefusesToStart(t *testing.T) {
+	dir := t.TempDir()
+	j, _ := openAll(t, dir, Options{})
+	appendAll(t, j, "first", "second", "third")
+	_ = j.Close()
+	seg := lastSegment(t, dir)
+	data, _ := os.ReadFile(seg)
+	data[headerSize+len("first")+headerSize] ^= 0xff // a payload byte of "second"
+	_ = os.WriteFile(seg, data, 0o640)
+	if _, err := Open(dir, Options{}, nil); err == nil {
+		t.Fatal("acknowledged records follow the corrupt one: must not truncate them")
+	}
+	if after, _ := os.ReadFile(seg); len(after) != len(data) {
+		t.Fatalf("segment truncated to %d bytes, was %d", len(after), len(data))
+	}
+}

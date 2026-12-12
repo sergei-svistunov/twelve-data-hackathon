@@ -29,7 +29,9 @@ const (
 	segSuffix  = ".seg"
 
 	DefaultSegmentSize = 64 << 20
-	DefaultMaxRecord   = 64 << 20
+	// DefaultMaxRecord is a bound on one commit, far above any real one;
+	// recovery checks lengths against the file, not against it.
+	DefaultMaxRecord = 1 << 30
 )
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -150,6 +152,12 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		if bad != nil && !last {
 			return fmt.Errorf("journal: sealed segment %s is corrupt at offset %d", segName(base), good)
 		}
+		if bad != nil && intactAfter(data, good, j.opts.MaxRecord) {
+			// A torn write only cuts the end: an intact record after the bad
+			// one means corruption in the middle, and truncating would drop
+			// acknowledged records.
+			return fmt.Errorf("journal: segment %s is corrupt at offset %d with intact records after it", segName(base), good)
+		}
 		if last {
 			f, err := os.OpenFile(path, os.O_RDWR, 0o640)
 			if err != nil {
@@ -229,6 +237,21 @@ func scan(data []byte, maxRecord int, fn func(off int, payload []byte) error) (g
 		pos += headerSize + int(n)
 	}
 	return pos, nil
+}
+
+// intactAfter reports whether the frame following the bad one at off, located
+// by the bad frame's length, is intact.
+func intactAfter(data []byte, off, maxRecord int) bool {
+	if len(data)-off < headerSize {
+		return false
+	}
+	n := int64(binary.LittleEndian.Uint32(data[off:]))
+	next := int64(off) + headerSize + n
+	if n == 0 || next >= int64(len(data)) {
+		return false
+	}
+	good, _ := scan(data[next:], maxRecord, func(int, []byte) error { return nil })
+	return good > 0
 }
 
 // create starts a segment at base and syncs the directory, so the new file

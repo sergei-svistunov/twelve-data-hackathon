@@ -217,3 +217,30 @@ func TestSwitchingStoresIsOneWay(t *testing.T) {
 		t.Fatal("unknown kind")
 	}
 }
+
+func TestJournalDeleteRuleDropsOnlyItsState(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenJournal(JournalOptions{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	b := &Batch{
+		RuleStates: []RuleState{{RuleID: "r1", Symbol: "A", State: rule.State{Fired: true}}, {RuleID: "r1", Symbol: "B"}, {RuleID: "r2", Symbol: "A"}},
+		Daily:      []DailyState{{RuleID: "r1", Symbol: "A", LastDate: "2026-12-11"}, {RuleID: "r2", Symbol: "A", LastDate: "2026-12-11"}},
+		News:       []NewsState{{RuleID: "r1", Symbol: "A", Seen: []string{"n1"}}},
+	}
+	if err := st.Commit(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Commit(ctx, &Batch{DeleteRules: []string{"r1"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.RuleStates) != 1 || got.RuleStates[0].RuleID != "r2" || len(got.Daily) != 1 || got.Daily[0].RuleID != "r2" || len(got.News) != 0 {
+		t.Fatalf("after deleting r1: %+v", got)
+	}
+}
