@@ -1,6 +1,7 @@
 package rule
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -150,5 +151,15 @@ func BenchmarkStepCrossing(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		env.price = float64(i % 20)
 		r.Step(env, &st)
+	}
+}
+
+func TestSymbolsAreUpperCasedExceptEval(t *testing.T) {
+	r, err := Parse([]byte(`{"symbols":["eur/usd","EUR/USD","EVAL:mixedCase"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"EUR/USD", "EVAL:mixedCase"}; !slices.Equal(r.Symbols, want) {
+		t.Fatalf("symbols %q, want %q", r.Symbols, want)
 	}
 }

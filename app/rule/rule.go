@@ -93,6 +93,10 @@ func Build(req Request) (*Rule, error) {
 		if s == "" || len(s) > maxSymbolBytes || strings.ContainsAny(s, " \t\r\n\",") {
 			return nil, fmt.Errorf("symbols[%d]: %q is not a valid symbol", i, s)
 		}
+		// The feed reports canonical upper-case symbols; EVAL: names are matched as sent.
+		if !strings.HasPrefix(s, "EVAL:") {
+			s = strings.ToUpper(s)
+		}
 		if !seen[s] {
 			seen[s] = true
 			symbols = append(symbols, s)
