@@ -1,0 +1,217 @@
+package twelvedata
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const testKey = "sekret-key-123"
+
+type countingLimiter struct{ n atomic.Int32 }
+
+func (l *countingLimiter) Wait(context.Context) error { l.n.Add(1); return nil }
+
+func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *countingLimiter, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if got := r.Header.Get("Authorization"); got != "apikey "+testKey {
+			t.Errorf("Authorization = %q", got)
+		}
+		if strings.Contains(r.URL.RawQuery, testKey) {
+			t.Errorf("key leaked into the URL: %s", r.URL.RawQuery)
+		}
+		h(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	lim := &countingLimiter{}
+	return New(Config{BaseURL: srv.URL, APIKey: testKey, Limiter: lim}), lim, &hits
+}
+
+func TestTimeSeriesSortsAndCaches(t *testing.T) {
+	c, lim, hits := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/time_series" || q.Get("symbol") != "BTC/USD" || q.Get("interval") != "1day" || q.Get("outputsize") != "3" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		w.Write([]byte(`{"meta":{},"values":[
+			{"datetime":"2026-12-12","open":"1","high":"2","low":"0.5","close":"1.5","volume":"10"},
+			{"datetime":"2026-12-11","open":"1","high":"2","low":"0.5","close":"1.25","volume":"10"},
+			{"datetime":"2026-12-10","open":"1","high":"2","low":"0.5","close":"1.0"}],"status":"ok"}`))
+	})
+	for i := 0; i < 3; i++ {
+		got, err := c.TimeSeries(context.Background(), "BTC/USD", "1day", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 3 || got[0].Date != "2026-12-10" || got[2].Close != 1.5 || got[1].Volume != 10 {
+			t.Fatalf("got %+v", got)
+		}
+	}
+	if hits.Load() != 1 || lim.n.Load() != 1 {
+		t.Fatalf("hits=%d limiter=%d, want 1 each", hits.Load(), lim.n.Load())
+	}
+}
+
+func TestConcurrentIdenticalRequestsShareOneCall(t *testing.T) {
+	release := make(chan struct{})
+	c, _, hits := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.Write([]byte(`{"values":[{"datetime":"2026-12-11","close":"1"}],"status":"ok"}`))
+	})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.TimeSeries(context.Background(), "AAPL", "1day", 5); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if hits.Load() != 1 {
+		t.Fatalf("hits=%d, want 1", hits.Load())
+	}
+}
+
+func TestIndicatorPicksOutput(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/macd":
+			if q.Get("fast_period") != "12" || q.Get("symbol") != "AAPL" {
+				t.Errorf("unexpected macd request %s", r.URL)
+			}
+			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","macd":"2.5","macd_signal":"1.5","macd_hist":"1.0"},{"datetime":"2026-12-10","macd":"2.0","macd_signal":"1.4","macd_hist":"0.6"}],"status":"ok"}`))
+		case "/rsi":
+			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","rsi":"41.5"},{"datetime":"2026-12-10","rsi":null}],"status":"ok"}`))
+		case "/stoch":
+			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","slow_k":"1","slow_d":"2"}],"status":"ok"}`))
+		}
+	})
+	ctx := context.Background()
+	got, err := c.Indicator(ctx, "AAPL", IndicatorSpec{Name: "macd", Interval: "1day", Output: "macd_signal", Params: map[string]float64{"fast_period": 12}}, 2)
+	if err != nil || len(got) != 2 || got[0].Date != "2026-12-10" || got[0].Value != 1.4 || got[1].Value != 1.5 {
+		t.Fatalf("macd_signal: %+v, %v", got, err)
+	}
+	got, err = c.Indicator(ctx, "AAPL", IndicatorSpec{Name: "rsi", Interval: "1day"}, 2)
+	if err != nil || len(got) != 1 || got[0].Value != 41.5 {
+		t.Fatalf("rsi: %+v, %v", got, err)
+	}
+	if _, err = c.Indicator(ctx, "AAPL", IndicatorSpec{Name: "stoch", Interval: "1day"}, 2); err == nil || !strings.Contains(err.Error(), "output") {
+		t.Fatalf("stoch without output: err = %v", err)
+	}
+	got, err = c.Indicator(ctx, "AAPL", IndicatorSpec{Name: "stoch", Interval: "1day", Output: "slow_d"}, 2)
+	if err != nil || len(got) != 1 || got[0].Value != 2 {
+		t.Fatalf("stoch slow_d: %+v, %v", got, err)
+	}
+}
+
+func TestErrorBodiesWithHTTP200(t *testing.T) {
+	c, _, hits := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("symbol") {
+		case "LIMIT":
+			w.Write([]byte(`{"code":429,"message":"You have run out of API credits for the current minute.","status":"error"}`))
+		case "NOPE":
+			w.Write([]byte(`{"code":400,"message":"**symbol** not found: NOPE.","status":"error"}`))
+		case "HTTP":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("boom"))
+		default:
+			w.Write([]byte(`{"status":"error","message":"odd"}`))
+		}
+	})
+	ctx := context.Background()
+	_, err := c.TimeSeries(ctx, "LIMIT", "1day", 5)
+	var apiErr *APIError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &apiErr) || apiErr.Code != 429 {
+		t.Fatalf("429 body: %v", err)
+	}
+	_, err = c.TimeSeries(ctx, "NOPE", "1day", 5)
+	if !errors.As(err, &apiErr) || !apiErr.NotFound() || errors.Is(err, ErrRateLimited) {
+		t.Fatalf("400 body: %v", err)
+	}
+	_, err = c.TimeSeries(ctx, "HTTP", "1day", 5)
+	if !errors.As(err, &apiErr) || apiErr.Code != 500 || apiErr.NotFound() {
+		t.Fatalf("HTTP 500: %v", err)
+	}
+	if _, err = c.TimeSeries(ctx, "ODD", "1day", 5); !errors.As(err, &apiErr) {
+		t.Fatalf("status error: %v", err)
+	}
+	before := hits.Load()
+	_, _ = c.TimeSeries(ctx, "LIMIT", "1day", 5)
+	if hits.Load() != before+1 {
+		t.Fatal("errors must not be cached")
+	}
+}
+
+func TestErrorsNeverContainTheKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"code":401,"message":"apikey=` + testKey + ` is invalid","status":"error"}`))
+	}))
+	url := srv.URL
+	c := New(Config{BaseURL: url, APIKey: testKey, Limiter: &countingLimiter{}})
+	_, err := c.TimeSeries(context.Background(), "AAPL", "1day", 1)
+	if err == nil || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("api error leaks the key: %v", err)
+	}
+	srv.Close()
+	_, err = c.TimeSeries(context.Background(), "AAPL", "1day", 2)
+	if err == nil || strings.Contains(err.Error(), testKey) || strings.Contains(err.Error(), "apikey") {
+		t.Fatalf("transport error: %v", err)
+	}
+	if got := c.redact("GET https://x/y?symbol=A&apikey=abc123&z=1"); strings.Contains(got, "abc123") {
+		t.Fatalf("redact: %s", got)
+	}
+}
+
+func TestFundamentalAndMissingKey(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/earnings" || r.URL.Query().Get("symbol") != "AAPL" {
+			t.Errorf("unexpected %s", r.URL)
+		}
+		w.Write([]byte(`{"earnings":[{"surprise_prc":6.06}]}`))
+	})
+	v, err := c.Fundamental(context.Background(), "earnings", "AAPL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arr := v.(map[string]any)["earnings"].([]any)
+	if arr[0].(map[string]any)["surprise_prc"] != 6.06 {
+		t.Fatalf("got %v", v)
+	}
+	if _, err := New(Config{}).Fundamental(context.Background(), "earnings", "AAPL"); !errors.Is(err, ErrNoAPIKey) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTokenBucketPaces(t *testing.T) {
+	b := NewTokenBucket(6000, 3)
+	start := time.Now()
+	for i := 0; i < 8; i++ {
+		if err := b.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < 40*time.Millisecond || d > 400*time.Millisecond {
+		t.Fatalf("8 waits with burst 3 at 100/s took %v, want about 50ms", d)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	slow := NewTokenBucket(1, 1)
+	_ = slow.Wait(context.Background())
+	if err := slow.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
