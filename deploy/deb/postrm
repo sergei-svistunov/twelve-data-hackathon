@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+systemctl daemon-reload || true
+# Data in /var/lib/events and the key in /etc/events stay unless purged.
+if [ "$1" = purge ]; then
+	rm -rf /etc/events
+fi

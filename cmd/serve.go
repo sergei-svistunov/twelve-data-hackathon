@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -36,8 +35,9 @@ import (
 )
 
 func serveCmd() *cobra.Command {
-	var addr, dbPath, pprofAddr, feedURL, kind, journalDir string
+	var dbPath, pprofAddr, feedURL, kind, journalDir string
 	var segment int64
+	var l server.Listen
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the alert engine API and market feed",
@@ -46,10 +46,16 @@ func serveCmd() *cobra.Command {
 			if journalDir == "" {
 				journalDir = filepath.Join(filepath.Dir(dbPath), "journal")
 			}
-			return serve(cmd.Context(), addr, dbPath, pprofAddr, feedURL, store.Kind(kind), journalDir, segment)
+			if l.TLSDir == "" {
+				l.TLSDir = filepath.Join(filepath.Dir(dbPath), "certs")
+			}
+			return serve(cmd.Context(), l, dbPath, pprofAddr, feedURL, store.Kind(kind), journalDir, segment)
 		},
 	}
-	cmd.Flags().StringVar(&addr, "addr", ":8080", "HTTP listen address")
+	cmd.Flags().StringVar(&l.Addr, "addr", ":8080", "API listen address (HTTPS with --tls-host, e.g. :443)")
+	cmd.Flags().StringVar(&l.TLSHost, "tls-host", "", "serve HTTPS for this host name with a Let's Encrypt certificate (empty: plain HTTP)")
+	cmd.Flags().StringVar(&l.TLSDir, "tls-dir", "", "where certificates are kept (default: \"certs\" next to --db)")
+	cmd.Flags().StringVar(&l.HTTPAddr, "http-addr", ":80", "with --tls-host: plain HTTP address for ACME challenges and redirects to HTTPS")
 	cmd.Flags().StringVar(&dbPath, "db", "events.db", "SQLite database path")
 	cmd.Flags().StringVar(&pprofAddr, "pprof", "localhost:6060", "pprof listen address (empty disables)")
 	cmd.Flags().StringVar(&feedURL, "feed", "", "WebSocket URL (default: Twelve Data using TD_API_KEY; \"off\" disables)")
@@ -59,7 +65,7 @@ func serveCmd() *cobra.Command {
 	return cmd
 }
 
-func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string, kind store.Kind, journalDir string, segment int64) error {
+func serve(ctx context.Context, l server.Listen, dbPath, pprofAddr, feedURL string, kind store.Kind, journalDir string, segment int64) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -149,21 +155,9 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string, kind st
 	ui.NewController().Register(api)
 	backtest.NewController(backtest.NewService(rules, td)).Register(api)
 
-	srv := &http.Server{Addr: addr, Handler: router, ReadHeaderTimeout: 5 * time.Second}
 	if pprofAddr != "" {
 		go func() { _ = http.ListenAndServe(pprofAddr, nil) }()
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "addr", addr, "db", dbPath, "store", kind)
-	select {
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-	case <-ctx.Done():
-	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdown)
+	log.Info("serving", "db", dbPath, "store", kind)
+	return server.Run(ctx, log, router, l)
 }

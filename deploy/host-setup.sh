@@ -9,7 +9,7 @@ apt-get -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confol
 apt-get install -y -qq ufw fail2ban python3-systemd linux-cpupower
 apt-get autoremove -y -qq
 
-# Firewall: only SSH and Caddy (HTTP for ACME/redirect, HTTPS, HTTP/3). The engine and pprof listen on loopback.
+# Firewall: only SSH and the engine's HTTP (ACME challenges, redirect) and HTTPS; 443/udp is left open for HTTP/3. pprof listens on loopback.
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp comment ssh

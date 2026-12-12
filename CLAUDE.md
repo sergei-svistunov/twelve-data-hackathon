@@ -29,7 +29,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 ## Layout
 
-- `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`).
+- `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--store sqlite|journal`, `--tls-host <host>` for built-in Let's Encrypt HTTPS, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`).
 - `app/rule` — rule model (operands, condition tree, validation errors with JSON paths), edge-triggered evaluator (`Rule.Step` + `State`), repository, service, controller. Add an operand: new type + entry in `operandParsers`.
 - `app/engine` — stream engine: shards own their symbols' rule slots; a shard drains its queue, then one committer goroutine writes the alerts + changed rule state of all shards in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`) and copies the ticks. Warm-ups go through a priority queue (`warm.go`).
 - `app/daily` — live daily rules: one owner goroutine, one `/time_series` per symbol per refresh (price indicators computed locally), polled after 00:00 UTC; progress in `daily_state`.
@@ -47,7 +47,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 - Build: `go build ./...`
 - Run: `go build -o events . && ./events serve` (API on :8080)
-- Deploy: `deploy/deploy.sh root@<server-ip> <host>` → https://<host> (always pass the domain, the default `<ip>.sslip.io` would replace it) (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; DB at `/var/lib/events/events.db`; host hardening/tuning: `ssh root@<server-ip> 'bash -s' < deploy/host-setup.sh`)
+- Deploy: `deploy/deploy.sh root@<server-ip> <host> [sqlite|journal]` builds and installs `dist/events_*.deb` → https://<host> (TLS by the engine itself via autocert, certs in `/var/lib/events/certs`; config in `/etc/events/env`; `WIPE=1` empties `/var/lib/events` except certs, needed to switch stores) (Hetzner dedicated, Debian 13; logs: `ssh root@<server-ip> journalctl -u events -f`; host hardening/tuning: `ssh root@<server-ip> 'bash -s' < deploy/host-setup.sh`)
 - Public evals: `python3 run_evals.py --url http://localhost:8080` from a checkout of twelvedata/hackathon-backend `evals/`
 - Test all: `go test ./...`
 - Single test: `go test ./internal/<pkg> -run '^TestName$' -v`
