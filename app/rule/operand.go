@@ -95,8 +95,8 @@ func parseField(raw json.RawMessage, path string) (Operand, error) {
 		return nil, fmt.Errorf("%s: must be a non-empty string like \"earnings.earnings.0.surprise_prc\"", path)
 	}
 	endpoint, _, _ := strings.Cut(s, ".")
-	if !fundamentalEndpoints[endpoint] {
-		return nil, fmt.Errorf("%s: unknown endpoint %q (expected one of: %s)", path, endpoint, joinKeys(fundamentalEndpoints))
+	if !validEndpoint(endpoint) {
+		return nil, fmt.Errorf("%s: endpoint %q must be a Twelve Data endpoint name in lower case, e.g. statistics, earnings, income_statement", path, endpoint)
 	}
 	if !strings.Contains(s, ".") {
 		return nil, fmt.Errorf("%s: path must continue after the endpoint, e.g. %q", path, endpoint+".<field>")
@@ -109,21 +109,17 @@ func (f Field) Endpoint() string {
 	return e
 }
 
-var fundamentalEndpoints = map[string]bool{
-	"statistics": true, "earnings": true, "income_statement": true, "balance_sheet": true,
-	"cash_flow": true, "profile": true, "dividends": true, "splits": true,
-	"key_executives": true, "earnings_estimate": true, "revenue_estimate": true,
-	"eps_trend": true, "eps_revisions": true, "growth_estimates": true,
-	"price_target": true, "analyst_ratings": true, "recommendations": true,
-	"insider_transactions": true, "institutional_holders": true, "fund_holders": true,
-	"market_cap": true, "logo": true,
-}
-
-func joinKeys(m map[string]bool) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// validEndpoint accepts any endpoint name, as the task asks; the name becomes a
+// URL path segment, so only lower-case letters and underscores pass. An endpoint
+// the API does not have answers 404, which makes the comparison false.
+func validEndpoint(e string) bool {
+	if e == "" || len(e) > 64 {
+		return false
 	}
-	sort.Strings(keys)
-	return strings.Join(keys, ", ")
+	for _, c := range e {
+		if (c < 'a' || c > 'z') && c != '_' {
+			return false
+		}
+	}
+	return true
 }

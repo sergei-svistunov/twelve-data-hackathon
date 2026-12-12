@@ -18,7 +18,7 @@ func TestParseInvalid(t *testing.T) {
 		{"empty all", `{"symbols":["A"],"condition":{"all":[]}}`, "condition.all"},
 		{"mixed", `{"symbols":["A"],"condition":{"all":[{"left":{"indicator":{"name":"rsi","interval":"5min"}},"op":"lt","right":{"value":1}},{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"lt","right":{"value":1}}]}}`, "cannot mix"},
 		{"stream indicator", `{"symbols":["A"],"condition":{"left":{"indicator":{"name":"adx","interval":"5min"}},"op":"lt","right":{"value":1}}}`, "not supported on the stream"},
-		{"bad field", `{"symbols":["A"],"condition":{"left":{"field":"bogus.x"},"op":"lt","right":{"value":1}}}`, "unknown endpoint"},
+		{"bad field", `{"symbols":["A"],"condition":{"left":{"field":"../time_series.x"},"op":"lt","right":{"value":1}}}`, "must be a Twelve Data endpoint name"},
 		{"const string", `{"symbols":["A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":"1"}}}`, "finite JSON number"},
 	}
 	for _, c := range cases {
