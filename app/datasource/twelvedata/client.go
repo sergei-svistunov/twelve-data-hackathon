@@ -99,11 +99,21 @@ func (c *Client) redact(s string) string {
 	return apikeyParam.ReplaceAllString(s, "${1}REDACTED")
 }
 
-// get performs one credit-costing request and returns the body of a successful answer.
+// get performs one credit-costing request and returns the body of a successful answer. When the
+// limiter tracks the API's minute, a 429 makes it wait for the next minute and the request is retried once.
 func (c *Client) get(ctx context.Context, endpoint string, q url.Values) ([]byte, error) {
 	if c.key == "" {
 		return nil, ErrNoAPIKey
 	}
+	body, err := c.request(ctx, endpoint, q)
+	if ex, ok := c.limiter.(Exhauster); ok && errors.Is(err, ErrRateLimited) {
+		ex.Exhausted()
+		body, err = c.request(ctx, endpoint, q)
+	}
+	return body, err
+}
+
+func (c *Client) request(ctx context.Context, endpoint string, q url.Values) ([]byte, error) {
 	if err := c.limiter.Wait(ctx); err != nil {
 		return nil, err
 	}
@@ -124,7 +134,7 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values) ([]byte
 		}
 		return nil, fmt.Errorf("twelvedata: %s: %s", endpoint, c.redact(err.Error()))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return nil, fmt.Errorf("twelvedata: %s: read body: %s", endpoint, c.redact(err.Error()))

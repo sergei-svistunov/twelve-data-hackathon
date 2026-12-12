@@ -2,6 +2,7 @@
 package runtime
 
 import (
+	"events/app/daily"
 	"events/app/engine"
 	"events/app/feed"
 	"events/app/rule"
@@ -10,10 +11,12 @@ import (
 type Runtime struct {
 	Engine *engine.Engine
 	Feed   *feed.Worker
+	Daily  *daily.Worker
 }
 
 func (r *Runtime) RuleAdded(user string, ru *rule.Rule) {
-	if ru.Mode != rule.Stream {
+	if ru.Mode == rule.Daily {
+		r.Daily.Add(user, ru)
 		return
 	}
 	r.Engine.AddRule(user, ru, nil)
@@ -21,7 +24,8 @@ func (r *Runtime) RuleAdded(user string, ru *rule.Rule) {
 }
 
 func (r *Runtime) RuleRemoved(ru *rule.Rule) {
-	if ru.Mode != rule.Stream {
+	if ru.Mode == rule.Daily {
+		r.Daily.Remove(ru)
 		return
 	}
 	r.Engine.RemoveRule(ru.ID, ru.Symbols)

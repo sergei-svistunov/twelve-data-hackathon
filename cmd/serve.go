@@ -17,6 +17,7 @@ import (
 
 	"events/app/alert"
 	"events/app/backtest"
+	"events/app/daily"
 	"events/app/datasource/twelvedata"
 	"events/app/engine"
 	"events/app/eval"
@@ -96,14 +97,21 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 		log.Warn("EVAL_TOKEN is empty: /eval/ticks will answer 401")
 	}
 
+	budget := twelvedata.NewBudget(590, 140)
+	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
+	dailyWorker := daily.NewWorker(daily.NewService(td, nil), daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})
+	if err := dailyWorker.Load(ctx, stored); err != nil {
+		return fmt.Errorf("load daily rules: %w", err)
+	}
+	go dailyWorker.Run(ctx)
+
 	router := server.New(log)
 	api := router.Group("/")
-	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker})).Register(api)
+	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker})).Register(api)
 	alert.NewController(alert.NewRepository(db)).Register(api)
 	eval.NewController(evalSvc, token).Register(api)
 	openapi.NewController().Register(api)
 	ui.NewController().Register(api)
-	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY")})
 	backtest.NewController(backtest.NewService(rules, td)).Register(api)
 
 	srv := &http.Server{Addr: addr, Handler: router, ReadHeaderTimeout: 5 * time.Second}

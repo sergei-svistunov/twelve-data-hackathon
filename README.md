@@ -24,8 +24,8 @@ Status is filled in from real runs of the public evals and the tests in this rep
 | 3. Restart (`kill -9`, rules kept, no repeats, stream back within 30 s) | done: public restart evals 3/3 |
 | 4. Indicators on the stream | done: sma, ema, rsi, macd, bbands, roc from tick-built candles; within 0.015% of the API on 5min BTC/USD and EUR/USD (golden fixtures in `app/market/testdata`) |
 | 5. Stream at scale | design supports it, not yet load-tested |
-| 6. Fundamentals | backtest done (public F01-F03 3/3); live evaluation of daily rules comes with level 7 |
-| 7. Credit budget under load | not started |
+| 6. Fundamentals | done: backtest (public F01-F03 3/3) and live daily rules with `field` operands |
+| 7. Credit budget under load | done: live daily rules polled once per symbol after each daily close, one process-wide credit budget (590/min, 140 reserved for interactive work, waits for the next minute on `429`) |
 | 8. News and earnings | not started |
 | 9. UI | done: `GET /` builds rules as a readable sentence (templates, nested all/any, JSON mode), lists active rules with a 30-day backtest, shows fired alerts live |
 
@@ -62,7 +62,12 @@ Every Twelve Data call costs 1 credit and the key allows 610 per minute for the 
 - The stream uses the WebSocket, which spends no REST credits. Many rules on one symbol share one subscription.
 - Stream indicators are computed locally from tick-built candles. Warm-up costs one `/time_series` call per (symbol, interval), shared by every rule that needs it, and only for real symbols (`EVAL:` symbols have no warm-up and persist their candles instead).
 - A backtest costs one `/time_series` call per symbol plus one call per distinct indicator and one per distinct fundamentals endpoint; operands that repeat are fetched once. Responses are cached per UTC day (5 minutes for prices and indicators, 1 hour for fundamentals) and concurrent identical requests share one call, so a repeated backtest is free.
-- All REST calls pass through one limiter (`twelvedata.Limiter`, a token bucket at 400/min by default). A `429` is reported as a distinct error and the backtest answers `503` with `Retry-After` instead of retrying in a loop.
+- All REST calls of the process pass through one `twelvedata.Budget`: at most 590 credits in any 60 s window (so every API minute stays under 610 whatever the clock offset), of which background refresh may use at most 450; the other 140 are kept for interactive work (backtests, rule creation). On a `429` the budget holds every caller until the next minute plus a second, then the failed call is retried once; if that fails too the backtest answers `503` with `Retry-After`.
+- Live daily rules cost one `/time_series` call per symbol per refresh, whatever the number of rules and users on it. sma, ema, rsi, macd, bbands and roc on `1day` are computed from that series (400 closes, within 0.001% of the API's values on the public fixtures); other indicators cost one call per distinct spec and fundamentals one call per (endpoint, symbol), and only on a day with a new candle. Steady state is about one credit per symbol per day plus the extra indicators and fundamentals: 5,000 symbols are refreshed within about 11 minutes after 00:00 UTC on the background share.
+
+## Live daily rules
+
+Daily rules (a `1day` or longer indicator, or a `field`) are run by `app/daily`. A candle dated D is closed from 00:00 UTC on D+1, the same rule the backtest uses. When a rule is created each of its symbols is refreshed with interactive priority (at startup, symbols with rules behind the latest candle are refreshed in the background): the crossing memory is seeded from the previous closed candle and the latest closed candle is evaluated as if the condition had been false, so a condition already true fires once, an always-false one never fires and `crosses_*` fires only for a crossing on that candle. `triggered_at` is the candle date at 00:00 UTC. Afterwards each symbol is polled again at 00:02 UTC; if the expected candle is not there yet (weekend for symbols without weekend candles is taken into account, holidays and API lag are not) it is polled again after 15 min, 30 min, 1 h, 2 h, then every 4 h until the next day. Every candle after the last evaluated one is evaluated in order, so a restart neither skips nor repeats a candle: the alert, the rule's edge state and the date of the last evaluated candle (`daily_state`) are committed in one transaction. One goroutine owns all daily state; refreshes run on up to 8 goroutines and hand their results back. A minute summary line (`daily refresh`) logs refreshes, alerts and credit use.
 
 ## Security notes
 

@@ -43,7 +43,7 @@ func TestTimeSeriesSortsAndCaches(t *testing.T) {
 		if r.URL.Path != "/time_series" || q.Get("symbol") != "BTC/USD" || q.Get("interval") != "1day" || q.Get("outputsize") != "3" {
 			t.Errorf("unexpected request %s", r.URL)
 		}
-		w.Write([]byte(`{"meta":{},"values":[
+		_, _ = w.Write([]byte(`{"meta":{},"values":[
 			{"datetime":"2026-12-12","open":"1","high":"2","low":"0.5","close":"1.5","volume":"10"},
 			{"datetime":"2026-12-11","open":"1","high":"2","low":"0.5","close":"1.25","volume":"10"},
 			{"datetime":"2026-12-10","open":"1","high":"2","low":"0.5","close":"1.0"}],"status":"ok"}`))
@@ -66,7 +66,7 @@ func TestConcurrentIdenticalRequestsShareOneCall(t *testing.T) {
 	release := make(chan struct{})
 	c, _, hits := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		<-release
-		w.Write([]byte(`{"values":[{"datetime":"2026-12-11","close":"1"}],"status":"ok"}`))
+		_, _ = w.Write([]byte(`{"values":[{"datetime":"2026-12-11","close":"1"}],"status":"ok"}`))
 	})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -94,11 +94,11 @@ func TestIndicatorPicksOutput(t *testing.T) {
 			if q.Get("fast_period") != "12" || q.Get("symbol") != "AAPL" {
 				t.Errorf("unexpected macd request %s", r.URL)
 			}
-			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","macd":"2.5","macd_signal":"1.5","macd_hist":"1.0"},{"datetime":"2026-12-10","macd":"2.0","macd_signal":"1.4","macd_hist":"0.6"}],"status":"ok"}`))
+			_, _ = w.Write([]byte(`{"values":[{"datetime":"2026-12-11","macd":"2.5","macd_signal":"1.5","macd_hist":"1.0"},{"datetime":"2026-12-10","macd":"2.0","macd_signal":"1.4","macd_hist":"0.6"}],"status":"ok"}`))
 		case "/rsi":
-			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","rsi":"41.5"},{"datetime":"2026-12-10","rsi":null}],"status":"ok"}`))
+			_, _ = w.Write([]byte(`{"values":[{"datetime":"2026-12-11","rsi":"41.5"},{"datetime":"2026-12-10","rsi":null}],"status":"ok"}`))
 		case "/stoch":
-			w.Write([]byte(`{"values":[{"datetime":"2026-12-11","slow_k":"1","slow_d":"2"}],"status":"ok"}`))
+			_, _ = w.Write([]byte(`{"values":[{"datetime":"2026-12-11","slow_k":"1","slow_d":"2"}],"status":"ok"}`))
 		}
 	})
 	ctx := context.Background()
@@ -123,14 +123,14 @@ func TestErrorBodiesWithHTTP200(t *testing.T) {
 	c, _, hits := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("symbol") {
 		case "LIMIT":
-			w.Write([]byte(`{"code":429,"message":"You have run out of API credits for the current minute.","status":"error"}`))
+			_, _ = w.Write([]byte(`{"code":429,"message":"You have run out of API credits for the current minute.","status":"error"}`))
 		case "NOPE":
-			w.Write([]byte(`{"code":400,"message":"**symbol** not found: NOPE.","status":"error"}`))
+			_, _ = w.Write([]byte(`{"code":400,"message":"**symbol** not found: NOPE.","status":"error"}`))
 		case "HTTP":
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("boom"))
+			_, _ = w.Write([]byte("boom"))
 		default:
-			w.Write([]byte(`{"status":"error","message":"odd"}`))
+			_, _ = w.Write([]byte(`{"status":"error","message":"odd"}`))
 		}
 	})
 	ctx := context.Background()
@@ -159,7 +159,7 @@ func TestErrorBodiesWithHTTP200(t *testing.T) {
 
 func TestErrorsNeverContainTheKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":401,"message":"apikey=` + testKey + ` is invalid","status":"error"}`))
+		_, _ = w.Write([]byte(`{"code":401,"message":"apikey=` + testKey + ` is invalid","status":"error"}`))
 	}))
 	url := srv.URL
 	c := New(Config{BaseURL: url, APIKey: testKey, Limiter: &countingLimiter{}})
@@ -182,7 +182,7 @@ func TestFundamentalAndMissingKey(t *testing.T) {
 		if r.URL.Path != "/earnings" || r.URL.Query().Get("symbol") != "AAPL" {
 			t.Errorf("unexpected %s", r.URL)
 		}
-		w.Write([]byte(`{"earnings":[{"surprise_prc":6.06}]}`))
+		_, _ = w.Write([]byte(`{"earnings":[{"surprise_prc":6.06}]}`))
 	})
 	v, err := c.Fundamental(context.Background(), "earnings", "AAPL")
 	if err != nil {
