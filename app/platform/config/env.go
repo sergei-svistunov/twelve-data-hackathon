@@ -12,7 +12,7 @@ func LoadDotEnv(path string) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fromFile := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -29,7 +29,7 @@ func LoadDotEnv(path string) {
 	}
 	for k, v := range fromFile {
 		if _, set := os.LookupEnv(k); !set {
-			os.Setenv(k, v)
+			_ = os.Setenv(k, v)
 		}
 	}
 }

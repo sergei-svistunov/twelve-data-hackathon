@@ -77,7 +77,7 @@ func (r *Repository) ListByUser(ctx context.Context, user string) ([]*Rule, erro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []*Rule{}
 	for rows.Next() {
 		s, err := scan(rows)
@@ -94,7 +94,7 @@ func (r *Repository) Get(ctx context.Context, user, id string) (*Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
 		return nil, ErrNotFound
 	}
@@ -107,7 +107,7 @@ func (r *Repository) All(ctx context.Context) ([]Stored, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Stored
 	for rows.Next() {
 		s, err := scan(rows)
@@ -130,7 +130,7 @@ func (r *Repository) LoadStates(ctx context.Context) ([]StateRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []StateRow
 	for rows.Next() {
 		var sr StateRow

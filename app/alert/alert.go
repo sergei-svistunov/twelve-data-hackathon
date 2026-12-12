@@ -49,7 +49,7 @@ func (r *Repository) Since(ctx context.Context, user string, since time.Time) ([
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
