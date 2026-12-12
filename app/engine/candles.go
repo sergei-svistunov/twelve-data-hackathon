@@ -13,7 +13,7 @@ import (
 
 // histCap bounds the closed candles kept per (symbol, interval), in memory and
 // in SQLite; it is what indicators are rebuilt from after a restart.
-const histCap = 500
+const histCap = market.MaxHistory
 
 const evalPrefix = "EVAL:"
 

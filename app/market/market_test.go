@@ -112,8 +112,17 @@ func TestWarmupSize(t *testing.T) {
 	if got := WarmupSize("sma", Params{"time_period": 9}); got != 200 {
 		t.Errorf("sma9: %d", got)
 	}
-	if got := WarmupSize("sma", Params{"time_period": 100}); got != 500 {
-		t.Errorf("sma100: %d", got)
+	if got := WarmupSize("sma", Params{"time_period": 300}); got != 301 {
+		t.Errorf("sma300 needs exactly 301 closes: %d", got)
+	}
+	if got := WarmupSize("rsi", Params{"time_period": 60}); got != 300 {
+		t.Errorf("rsi60: %d", got)
+	}
+	if got := WarmupSize("ema", Params{"time_period": 200}); got != MaxHistory {
+		t.Errorf("ema200 is capped at the kept history: %d", got)
+	}
+	if CheckHistory("sma", Params{"time_period": 499}) != nil || CheckHistory("sma", Params{"time_period": 500}) == nil {
+		t.Error("sma fits while period+1 <= MaxHistory")
 	}
 	if got := WarmupSize("macd", Params{}); got != 200 {
 		t.Errorf("macd: %d", got)

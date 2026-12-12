@@ -178,6 +178,9 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 		if err := streamParams(ind, path); err != nil {
 			return nil, err
 		}
+		if err := market.CheckHistory(ind.Name, market.Params(ind.Params)); err != nil {
+			return nil, fmt.Errorf("%s: %s %v", path, ind.Name, err)
+		}
 		if _, err := market.New(ind.Name, market.Params(ind.Params)); err != nil {
 			return nil, fmt.Errorf("%s.%v", path, err)
 		}

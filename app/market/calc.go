@@ -35,17 +35,24 @@ type spec struct {
 	build  func(p Params) (Calculator, error)
 	// span is the number of closes after which seeding effects have died out.
 	span func(p Params) int
+	// window marks indicators over the last span closes only (no seed): span+1
+	// closes give the exact value, more history changes nothing.
+	window bool
 }
+
+// MaxHistory is the most closed candles kept per (symbol, interval) on the
+// stream, so it bounds warm-up and the periods the engine can compute.
+const MaxHistory = 500
 
 // registry maps indicator names to constructors. Adding an indicator is one
 // Calculator type plus one entry here.
 var registry = map[string]spec{
-	"sma":    {[]string{"time_period"}, newSMA, timePeriod(9)},
-	"ema":    {[]string{"time_period"}, newEMA, timePeriod(9)},
-	"rsi":    {[]string{"time_period"}, newRSI, timePeriod(14)},
-	"roc":    {[]string{"time_period"}, newROC, timePeriod(9)},
-	"bbands": {[]string{"time_period", "sd"}, newBBands, timePeriod(20)},
-	"macd":   {[]string{"fast_period", "slow_period", "signal_period"}, newMACD, macdSpan},
+	"sma":    {[]string{"time_period"}, newSMA, timePeriod(9), true},
+	"ema":    {[]string{"time_period"}, newEMA, timePeriod(9), false},
+	"rsi":    {[]string{"time_period"}, newRSI, timePeriod(14), false},
+	"roc":    {[]string{"time_period"}, newROC, timePeriod(9), true},
+	"bbands": {[]string{"time_period", "sd"}, newBBands, timePeriod(20), true},
+	"macd":   {[]string{"fast_period", "slow_period", "signal_period"}, newMACD, macdSpan, false},
 }
 
 func timePeriod(def int) func(Params) int {
@@ -77,14 +84,36 @@ func New(name string, p Params) (Calculator, error) {
 	return s.build(p)
 }
 
+// CheckHistory reports an indicator whose period needs more closed candles
+// than the stream keeps.
+func CheckHistory(name string, p Params) error {
+	s, ok := registry[name]
+	if !ok {
+		return nil
+	}
+	need := s.span(p)
+	if s.window {
+		need++
+	}
+	if need > MaxHistory {
+		return fmt.Errorf("needs %d closed candles, but at most %d are kept on intraday intervals; use a shorter period or 1day", need, MaxHistory)
+	}
+	return nil
+}
+
 // WarmupSize is how many closed candles to fetch so the indicator matches one
-// computed over the full history: max(5*period, 200).
+// computed over the full history: span+1 for window indicators, 5*span for
+// recursive ones, at least 200 and at most MaxHistory.
 func WarmupSize(name string, p Params) int {
 	s, ok := registry[name]
 	if !ok {
 		return 0
 	}
-	return max(5*s.span(p), 200)
+	n := 5 * s.span(p)
+	if s.window {
+		n = s.span(p) + 1
+	}
+	return min(max(n, 200), MaxHistory)
 }
 
 type ring struct {
