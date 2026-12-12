@@ -145,7 +145,7 @@ func sequence(keys [][]byte, zipf bool) [][]byte {
 
 func benchLookup(b *testing.B, keys [][]byte, zipf bool) {
 	seq := sequence(keys, zipf)
-	for _, im := range impls(New()) {
+	for _, im := range impls(NewSymbols()) {
 		for _, k := range keys {
 			im.l.id(k)
 		}
