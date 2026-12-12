@@ -462,3 +462,28 @@ func TestSchedule(t *testing.T) {
 		t.Errorf("nextClose(00:01) = %s", got)
 	}
 }
+
+func TestHugeRuleCannotClaimTheInteractiveReserve(t *testing.T) {
+	w := NewWorker(nil, nil, nil, Config{Now: time.Now})
+	symbols := make([]string, 50)
+	for i := range symbols {
+		symbols[i] = "SYM" + strconv.Itoa(i)
+	}
+	body, _ := json.Marshal(map[string]any{"symbols": symbols, "condition": json.RawMessage(`{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"lt","right":{"value":30}}`)})
+	r, err := rule.Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ID = "r1"
+	go w.Add("u", r)
+	(<-w.cmds)()
+	urgent := 0
+	for _, s := range w.symbols {
+		if s.urgent {
+			urgent++
+		}
+	}
+	if urgent != maxUrgentPerRule || len(w.symbols) != 50 {
+		t.Fatalf("urgent=%d symbols=%d", urgent, len(w.symbols))
+	}
+}

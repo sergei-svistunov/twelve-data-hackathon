@@ -137,14 +137,21 @@ func (w *Worker) symbol(name string) *symbol {
 }
 
 // Add starts evaluating a new daily rule; its symbols are refreshed ahead of background work.
+const maxUrgentPerRule = 10
+
 func (w *Worker) Add(user string, r *rule.Rule) {
 	w.cmds <- func() {
 		e := &entry{user: user, rule: r}
 		now := w.cfg.Now()
-		for _, name := range r.Symbols {
+		for i, name := range r.Symbols {
 			sym := w.symbol(name)
 			sym.slots[r.ID] = &slot{entry: e, state: r.NewState()}
-			sym.urgent, sym.due = true, now
+			sym.due = now
+			// Only the first symbols of one rule may spend the interactive credit reserve;
+			// the rest refresh at background priority so a huge rule cannot starve backtests.
+			if i < maxUrgentPerRule {
+				sym.urgent = true
+			}
 		}
 		w.nextDue = now
 	}
@@ -276,12 +283,13 @@ func (w *Worker) apply(ctx context.Context, j *job) {
 	sym.retries = 0
 
 	detected := now.UTC()
+	rerun := false
 	var outs []Outcome
 	var slots []*slot
 	for id, sl := range sym.slots {
 		last, ok := j.inputs[id]
 		if !ok || last != sl.last {
-			sym.urgent, sym.due = true, now
+			sym.due, rerun = now, true
 			continue
 		}
 		st := rule.State{Fired: sl.state.Fired, Prev: make([]uint8, len(sl.state.Prev))}
@@ -308,7 +316,7 @@ func (w *Worker) apply(ctx context.Context, j *job) {
 			w.sum.alerts += len(outs[i].Alerts)
 		}
 	}
-	if sym.urgent {
+	if sym.urgent || rerun {
 		w.nextDue = now
 		return
 	}
