@@ -21,6 +21,7 @@ import (
 	"events/app/engine"
 	"events/app/eval"
 	"events/app/feed"
+	"events/app/market"
 	"events/app/openapi"
 	"events/app/platform/config"
 	rt "events/app/platform/runtime"
@@ -59,6 +60,9 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	defer db.Close()
 
 	eng := engine.New(db, log, runtime.NumCPU())
+	if key := os.Getenv("TD_API_KEY"); key != "" {
+		eng.Candles = market.NewTDSource(key)
+	}
 	eng.Start()
 	defer eng.Stop()
 
