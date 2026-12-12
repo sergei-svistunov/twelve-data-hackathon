@@ -10,6 +10,7 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 
 - **Performance is the top priority.** Minimize heap allocations (reuse buffers, `sync.Pool`, preallocate slices/maps, avoid `fmt`/reflection/interface boxing on hot paths), use atomics (`sync/atomic`) instead of mutexes, and minimize syscalls (batch I/O, buffered writers).
 - **Benchmarks and pprof are mandatory.** Every hot-path function gets a `Benchmark*` with `b.ReportAllocs()`. The service exposes `net/http/pprof`. Claim a speedup only from a `benchstat` comparison, never a single run.
+- **Benchmark only on a free machine.** Several agents may work in this checkout at once. Before running benchmarks, check whether any other agent is running tests or benchmarks (list peer sessions and message them; `pgrep -fa 'go test|\.test'`). Wait until the machine is free, and tell the other agents when you start and finish, so their runs don't add noise to yours.
 - **Any dependency is allowed.** Pick third-party libraries (fast JSON, websocket, HTTP) whenever they beat the standard library.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
 - **Commit directly to `main`.** No branches or PRs. Local git only — never push.
