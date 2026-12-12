@@ -8,7 +8,8 @@ One-day hackathon project (`TwelveDataHackathon`). Favor shipping working code f
 
 ## Rules
 
-- **Performance is the top priority.** Minimize heap allocations (reuse buffers, `sync.Pool`, preallocate slices/maps, avoid `fmt`/reflection/interface boxing on hot paths), use atomics (`sync/atomic`) instead of mutexes, and minimize syscalls (batch I/O, buffered writers).
+- **Performance is the top priority.** Minimize heap allocations (`sync.Pool`, avoid `fmt`/reflection/interface boxing on hot paths), use atomics (`sync/atomic`) instead of mutexes, and minimize syscalls (batch I/O, buffered writers).
+- **Preallocate buffers and reuse them across calls.** Size slices/maps up front (`make(T, 0, n)`), keep scratch buffers in the owning struct and reset with `buf = buf[:0]`, and write APIs as `AppendX(dst []byte, …) []byte` / `Next(dst []T) []T` so callers supply the memory.
 - **Prefer single-owner goroutines over shared state.** Give each piece of mutable state one owning goroutine (sharded by key) that mutates it without locks; others send it work via channels or batches instead of sharing it.
 - **Avoid unnecessary memory copying.** Sub-slice input buffers instead of copying them, pass large structs by pointer, and avoid `string`↔`[]byte` conversions and `append` growth on hot paths. Use `unsafe` (e.g. `unsafe.String`/`unsafe.Slice`) where it avoids a copy, with a comment on why the aliasing is safe.
 - **Minimize heap objects to offload the GC.** Prefer flat arrays/slices of values and index-based links over pointer-linked objects and per-item allocations; pointer-free memory is never scanned.
