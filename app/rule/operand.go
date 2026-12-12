@@ -29,6 +29,7 @@ var operandParsers = map[string]operandParser{
 	"price":     parsePrice,
 	"indicator": parseIndicator,
 	"field":     parseField,
+	"news":      parseNews,
 }
 
 func operandKinds() string {

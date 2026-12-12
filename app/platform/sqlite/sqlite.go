@@ -120,6 +120,13 @@ CREATE TABLE IF NOT EXISTS daily_state (
 	PRIMARY KEY (rule_id, symbol)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS news_state (
+	rule_id TEXT NOT NULL,
+	symbol  TEXT NOT NULL,
+	seen    TEXT NOT NULL,
+	PRIMARY KEY (rule_id, symbol)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS symbol_state (
 	symbol  TEXT PRIMARY KEY,
 	last_ts INTEGER NOT NULL

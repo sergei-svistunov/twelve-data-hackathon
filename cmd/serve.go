@@ -23,6 +23,7 @@ import (
 	"events/app/eval"
 	"events/app/feed"
 	"events/app/market"
+	"events/app/news"
 	"events/app/openapi"
 	"events/app/platform/config"
 	rt "events/app/platform/runtime"
@@ -99,15 +100,21 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 
 	budget := twelvedata.NewBudget(590, 140)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
-	dailyWorker := daily.NewWorker(daily.NewService(td, nil), daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})
+	dailySvc := daily.NewService(td, nil)
+	dailyWorker := daily.NewWorker(dailySvc, daily.NewRepository(db), log, daily.Config{Credits: budget.Stats})
 	if err := dailyWorker.Load(ctx, stored); err != nil {
 		return fmt.Errorf("load daily rules: %w", err)
 	}
 	go dailyWorker.Run(ctx)
+	newsWorker := news.NewWorker(td, dailySvc, news.NewRepository(db), log, news.Config{})
+	if err := newsWorker.Load(ctx, stored); err != nil {
+		return fmt.Errorf("load news rules: %w", err)
+	}
+	go newsWorker.Run(ctx)
 
 	router := server.New(log)
 	api := router.Group("/")
-	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker})).Register(api)
+	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker, News: newsWorker})).Register(api)
 	alert.NewController(alert.NewRepository(db)).Register(api)
 	eval.NewController(evalSvc, token).Register(api)
 	openapi.NewController().Register(api)

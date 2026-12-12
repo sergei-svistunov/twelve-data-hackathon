@@ -111,6 +111,9 @@ func (s *Service) Backtest(ctx context.Context, r *rule.Rule, days int) ([]Alert
 }
 
 func checkSupported(r *rule.Rule) error {
+	if r.Mode == rule.News {
+		return &RequestError{"a news rule fires on news items published after it was created and cannot be backtested"}
+	}
 	for _, ind := range r.Indicators {
 		if ind.Interval != dailyIntvl {
 			return &RequestError{fmt.Sprintf("backtest runs on daily candles: indicator %s with interval %q cannot be backtested, use interval %q", ind.Name, ind.Interval, dailyIntvl)}
