@@ -112,9 +112,9 @@ func serve(ctx context.Context, l server.Listen, dbPath, pprofAddr, feedURL stri
 	if err != nil {
 		return fmt.Errorf("load state: %w", err)
 	}
-	live := make(map[string]bool, len(stored))
-	for _, s := range stored {
-		live[s.Rule.ID] = true
+	live, err := rules.IDs(ctx)
+	if err != nil {
+		return fmt.Errorf("load rule ids: %w", err)
 	}
 	if gone := state.Orphans(live); len(gone) > 0 {
 		if err := st.Commit(ctx, &store.Batch{DeleteRules: gone}); err != nil {

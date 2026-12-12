@@ -76,6 +76,25 @@ func (e *staleError) Error() string { return "stored rule " + e.id + ": " + e.er
 
 func (e *staleError) Unwrap() error { return ErrStale }
 
+// IDs returns the id of every stored rule, stale ones included: their state
+// must survive until they are deleted, since a later build may load them again.
+func (r *Repository) IDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := r.db.R.QueryContext(ctx, `SELECT id FROM rules`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 // ErrStale is returned for a stored rule that no longer passes validation.
 var ErrStale = errors.New("rule no longer passes validation; delete it and create it again")
 

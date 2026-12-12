@@ -172,6 +172,10 @@ func TestStaleStoredRuleIsSkippedOnLoad(t *testing.T) {
 	if len(all) != 1 || all[0].Rule.ID != "good" {
 		t.Fatalf("loaded %d rules, want only the valid one", len(all))
 	}
+	ids, err := repo.IDs(context.Background())
+	if err != nil || !ids["stale"] || !ids["good"] {
+		t.Fatalf("IDs: %v, %v; a stale rule keeps its state until deleted", ids, err)
+	}
 	list, err := repo.ListByUser(context.Background(), "u1")
 	if err != nil || len(list) != 1 {
 		t.Fatalf("ListByUser: %d rules, err %v", len(list), err)
