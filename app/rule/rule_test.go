@@ -222,7 +222,7 @@ func TestEvalSymbolsOnlyInStreamRules(t *testing.T) {
 
 func TestMultiOutputIndicatorNeedsOutput(t *testing.T) {
 	_, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"stoch","interval":"1day"}},"op":"gt","right":{"value":80}}}`))
-	if err == nil || !strings.Contains(err.Error(), "output: required, stoch returns several series (slow_k, slow_d)") {
+	if err == nil || !strings.Contains(err.Error(), "output: required, stoch returns several lines (slow_d, slow_k)") {
 		t.Fatalf("stoch without output: %v", err)
 	}
 	if _, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"stoch","interval":"1day","output":"slow_k"}},"op":"gt","right":{"value":80}}}`)); err != nil {
@@ -280,3 +280,31 @@ func TestMissingFieldIsFalse(t *testing.T) {
 type warmEnv struct{ fakeEnv }
 
 func (*warmEnv) Warming() bool { return true }
+
+func TestIndicatorCatalogue(t *testing.T) {
+	ok := []string{
+		`{"name":"percent_b","interval":"1day"}`,
+		`{"name":"ultosc","interval":"1day","time_period_1":7}`,
+		`{"name":"stochrsi","interval":"1day","output":"fast_k"}`,
+		`{"name":"bbands","interval":"1day"}`,
+	}
+	for _, ind := range ok {
+		if _, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":` + ind + `},"op":"gt","right":{"value":1}}}`)); err != nil {
+			t.Errorf("%s: %v", ind, err)
+		}
+	}
+	bad := map[string]string{
+		`{"name":"donchian","interval":"1day"}`:              `unknown indicator "donchian"`,
+		`{"name":"stochrsi","interval":"1day","output":"k"}`: `"k" is not a line of stochrsi (expected one of: fast_d, fast_k)`,
+	}
+	for ind, want := range bad {
+		_, err := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":` + ind + `},"op":"gt","right":{"value":1}}}`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", ind, err, want)
+		}
+	}
+	r, _ := Parse([]byte(`{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"bbands","interval":"5min"}},"op":"gt","right":{"value":1}}}`))
+	if r.Indicators[0].Output != "upper_band" {
+		t.Fatalf("bbands default line: %q, want upper_band", r.Indicators[0].Output)
+	}
+}

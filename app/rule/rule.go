@@ -61,7 +61,7 @@ type Request struct {
 const (
 	maxSymbols     = 1000
 	maxNameLen     = 200
-	maxSymbolBytes = 32
+	maxSymbolBytes = 64 // as in /eval/ticks
 )
 
 // Parse validates a rule request. The error text names the JSON path to fix.

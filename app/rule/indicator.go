@@ -80,30 +80,20 @@ var defaultParams = map[string]map[string]float64{
 // defaultOutput is the first line of the API response, as the task specifies.
 var defaultOutput = map[string]string{"macd": "macd", "bbands": "upper_band"}
 
-// multiOutput are API indicators that return several series and no default;
-// without "output" a daily rule could never pick one.
-var multiOutput = map[string]string{
-	"stoch": "slow_k, slow_d", "stochf": "fast_k, fast_d", "stochrsi": "k, d", "aroon": "aroon_down, aroon_up",
-	"macdext": "macd, macd_signal, macd_hist", "keltner": "upper_line, middle_line, lower_line", "mama": "mama, fama",
-	"kst": "kst, kst_signal", "ichimoku": "tenkan_sen, kijun_sen, senkou_span_a, senkou_span_b, chikou_span",
+// apiName accepts a Twelve Data parameter name: lower-case letters, digits and
+// underscores, starting with a letter (time_period_1). It becomes a query key,
+// so nothing else passes.
+func apiName(s string) bool {
+	if s == "" || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
 }
-
-var indicatorOutputs = map[string][]string{
-	"macd":   {"macd", "macd_signal", "macd_hist"},
-	"bbands": {"upper_band", "middle_band", "lower_band"},
-}
-
-// knownIndicators are accepted for daily rules; they are evaluated by the Twelve Data API.
-var knownIndicators = toSet(
-	"sma", "ema", "wma", "dema", "tema", "trima", "kama", "t3ma", "vwap", "rsi", "macd", "macdext", "bbands",
-	"roc", "rocp", "rocr", "mom", "cci", "adx", "adxr", "atr", "natr", "stoch", "stochf", "stochrsi",
-	"willr", "obv", "ad", "adosc", "mfi", "cmo", "aroon", "aroonosc", "sar", "ppo", "apo", "bop", "dx",
-	"minus_di", "plus_di", "minus_dm", "plus_dm", "trange", "ultosc", "trix", "supertrend", "ichimoku",
-	"keltner", "donchian", "kst", "coppock", "hma", "ema_cross", "heikinashicandles", "avgprice",
-	"medprice", "typprice", "wclprice", "midpoint", "midprice", "max", "min", "sum", "stddev", "var",
-	"linearreg", "linearregslope", "linearregangle", "linearregintercept", "tsf", "beta", "correl",
-	"avg", "ht_trendline", "ht_dcperiod", "ht_dcphase", "ht_trendmode", "mama", "lma", "ma", "pivot_points_hl",
-)
 
 // reservedParams are request keys the engine sets itself on API calls.
 var reservedParams = toSet("symbol", "interval", "outputsize", "apikey", "format", "timezone", "start_date",
@@ -132,8 +122,8 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 		return nil, fmt.Errorf("%s.name: must be a non-empty string", path)
 	}
 	ind.Name = strings.ToLower(ind.Name)
-	if !knownIndicators[ind.Name] {
-		return nil, fmt.Errorf("%s.name: unknown indicator %q", path, ind.Name)
+	if _, ok := apiIndicators[ind.Name]; !ok {
+		return nil, fmt.Errorf("%s.name: unknown indicator %q (any Twelve Data indicator, e.g. rsi, sma, percent_b)", path, ind.Name)
 	}
 	if intervalRaw, ok = obj["interval"]; !ok {
 		return nil, fmt.Errorf("%s.interval: required (one of: %s)", path, intervalList())
@@ -155,7 +145,7 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 				return nil, fmt.Errorf("%s.output: must be a string", path)
 			}
 		default:
-			if reservedParams[k] || !validEndpoint(k) {
+			if reservedParams[k] || !apiName(k) {
 				return nil, fmt.Errorf("%s.%s: not an indicator parameter (parameters are lower-case names like time_period; symbol, interval, outputsize and other request keys are set by the engine)", path, k)
 			}
 			var f float64
@@ -194,19 +184,15 @@ func parseIndicator(raw json.RawMessage, path string) (Operand, error) {
 			return nil, fmt.Errorf("%s.%v", path, err)
 		}
 	}
-	if outs, ok := multiOutput[ind.Name]; ok && ind.Output == "" {
-		return nil, fmt.Errorf("%s.output: required, %s returns several series (%s)", path, ind.Name, outs)
-	}
-	if outs := indicatorOutputs[ind.Name]; len(outs) > 0 {
+	if outs := apiIndicators[ind.Name]; len(outs) > 0 {
 		if ind.Output == "" {
 			ind.Output = defaultOutput[ind.Name]
 		}
-		found := false
-		for _, o := range outs {
-			found = found || o == ind.Output
+		if ind.Output == "" {
+			return nil, fmt.Errorf("%s.output: required, %s returns several lines (%s)", path, ind.Name, strings.Join(outs, ", "))
 		}
-		if !found {
-			return nil, fmt.Errorf("%s.output: %q is not an output of %s (expected one of: %s)", path, ind.Output, ind.Name, strings.Join(outs, ", "))
+		if !slices.Contains(outs, ind.Output) {
+			return nil, fmt.Errorf("%s.output: %q is not a line of %s (expected one of: %s)", path, ind.Output, ind.Name, strings.Join(outs, ", "))
 		}
 	}
 	ind.Key = indicatorKey(ind)
