@@ -60,7 +60,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - `.idea/` and `events.iml` are GoLand/IntelliJ project files (committed); `.idea/workspace.xml` is per-user and should stay uncommitted.
 - `.remember/` is local session-memory data from a Claude Code plugin; it is self-gitignored and not part of the project.
 - Engine rule commands and ticks share one channel per shard (ordered); call `e.Sync()` after `AddRule` in tests before relying on it.
-- Twelve Data tick `timestamp` is minute-aligned (second resolution), so `detected_at - triggered_at` is up to 60 s on the live feed; this is the feed, not the engine.
+- Twelve Data tick `timestamp` is minute-aligned. Decision (user): for WebSocket ticks `triggered_at` is the receive time (latency stays honest, level 5 needs < 1 s); candles are still bucketed by the feed timestamp. `/eval/ticks` uses the request timestamp for both.
 - Demo key (`apikey=demo`) only serves AAPL, EUR/USD, BTC/USD over REST and has no WebSocket; the real key has plan 610 credits/min.
 - `pkill -f <pattern>` kills your own shell when the pattern appears in the command line; use `pkill -x events`.
 - Playwright screenshots must be saved under `.playwright-mcp/` (globally gitignored); other paths are rejected.
