@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -344,8 +343,7 @@ func (s *Journal) AlertsSince(_ context.Context, user string, since time.Time) (
 		}
 		a := recAlerts[ref.idx]
 		out[i] = alert.Alert{ID: a.ID, UserID: a.User, RuleID: a.Rule, Symbol: a.Symbol,
-			TriggeredAt: time.Unix(0, a.Trig).UTC(), DetectedAt: time.Unix(0, a.Det).UTC()}
-		_ = json.Unmarshal(a.Vals, &out[i].Values)
+			TriggeredAt: time.Unix(0, a.Trig).UTC(), DetectedAt: time.Unix(0, a.Det).UTC(), Stored: a.Vals}
 	}
 	return out, nil
 }

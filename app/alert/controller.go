@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -29,7 +30,7 @@ type dto struct {
 	Symbol      string         `json:"symbol"`
 	TriggeredAt string         `json:"triggered_at"`
 	DetectedAt  string         `json:"detected_at"`
-	Values      map[string]any `json:"values"`
+	Values      json.RawMessage `json:"values"`
 }
 
 func (c *Controller) list(ctx *gin.Context) {
@@ -49,8 +50,15 @@ func (c *Controller) list(ctx *gin.Context) {
 		return
 	}
 	out := make([]dto, len(alerts))
-	for i, a := range alerts {
-		out[i] = dto{a.ID, a.RuleID, a.Symbol, a.TriggeredAt.UTC().Format(TimeLayout), a.DetectedAt.UTC().Format(TimeLayout), a.Values}
+	for i := range alerts {
+		a := &alerts[i]
+		vals, err := a.ValuesJSON()
+		if err != nil {
+			_ = ctx.Error(err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		out[i] = dto{a.ID, a.RuleID, a.Symbol, a.TriggeredAt.UTC().Format(TimeLayout), a.DetectedAt.UTC().Format(TimeLayout), vals}
 	}
 	ctx.JSON(http.StatusOK, gin.H{"alerts": out})
 }

@@ -206,14 +206,12 @@ func (s *SQLite) AlertsSince(ctx context.Context, user string, since time.Time) 
 		func(rows *sql.Rows) error {
 			a := alert.Alert{UserID: user}
 			var trig, det int64
-			var vals string
+			var vals []byte
 			if err := rows.Scan(&a.ID, &a.RuleID, &a.Symbol, &trig, &det, &vals); err != nil {
 				return err
 			}
+			a.Stored = vals
 			a.TriggeredAt, a.DetectedAt = time.Unix(0, trig).UTC(), time.Unix(0, det).UTC()
-			if err := json.Unmarshal([]byte(vals), &a.Values); err != nil {
-				return err
-			}
 			out = append(out, a)
 			return nil
 		}, user, since.UnixNano())

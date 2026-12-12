@@ -94,7 +94,7 @@ func TestJournalStoreSurvivesReopen(t *testing.T) {
 			t.Fatal("alerts must be ordered by detected_at")
 		}
 	}
-	if again[0].Values["price"] != float64(1) || again[1].Values["price"] != float64(4) {
+	if string(again[0].Stored) != `{"price":1}` || string(again[1].Stored) != `{"price":4}` {
 		t.Fatalf("first alert %+v: ties keep commit order", again[0])
 	}
 	got, _ := s.Candles(ctx, "EVAL:X", "1min", 5)

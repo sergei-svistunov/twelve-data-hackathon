@@ -90,7 +90,7 @@ func testConformance(t *testing.T, open opener) {
 		}
 		a := got[0]
 		if a.UserID != "u1" || a.RuleID != "r1" || a.Symbol != "EVAL:A" || !a.TriggeredAt.Equal(at(2)) || !a.DetectedAt.Equal(at(3)) ||
-			a.Values["price"] != 10.5 {
+			string(a.Stored) != `{"price":10.5}` {
 			t.Fatalf("alert fields: %+v", a)
 		}
 		if got, _ := st.AlertsSince(ctx, "u1", at(4)); len(got) != 2 {
