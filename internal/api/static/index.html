@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alerts</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e9ef; --dim:#8a93a6; --up:#2fbf71; --down:#e5484d; --acc:#5b8def; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:16px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; letter-spacing:.05em; }
+  #conn { font-size:12px; color:var(--dim); }
+  #conn.ok { color:var(--up); }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px 20px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 10px; }
+  label { display:block; font-size:12px; color:var(--dim); margin:8px 0 3px; }
+  input, select, button { font:inherit; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:4px; padding:6px 8px; width:100%; }
+  button { background:var(--acc); border-color:var(--acc); cursor:pointer; margin-top:10px; }
+  button.ghost { background:transparent; color:var(--dim); width:auto; margin:0; padding:2px 8px; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .stats { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; }
+  .stat b { display:block; font-size:18px; } .stat span { font-size:11px; color:var(--dim); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--dim); font-weight:normal; font-size:11px; text-transform:uppercase; }
+  .above { color:var(--up); } .below { color:var(--down); }
+  .fired { color:var(--acc); } .deleted { color:var(--dim); text-decoration:line-through; }
+  #alerts tr.new { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background:#2a3550; } to { background:transparent; } }
+  .scroll { max-height: 42vh; overflow:auto; }
+  #err { color:var(--down); font-size:12px; min-height:1em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ALERT ENGINE</h1>
+  <span id="conn">disconnected</span>
+  <span style="flex:1"></span>
+  <label style="margin:0">user</label>
+  <input id="user" style="width:160px">
+</header>
+<main>
+  <div>
+    <section>
+      <h2>New alert</h2>
+      <label>Symbol <span id="last" style="float:right"></span></label>
+      <input id="sym" list="syms" placeholder="AAPL" autocomplete="off">
+      <datalist id="syms"></datalist>
+      <div class="row">
+        <div><label>Condition</label>
+          <select id="kind"><option value="above">price ≥</option><option value="below">price ≤</option></select></div>
+        <div><label>Level</label><input id="level" type="number" step="any"></div>
+      </div>
+      <button id="create">Create alert</button>
+      <div id="err"></div>
+    </section>
+    <section style="margin-top:16px">
+      <h2>Load test</h2>
+      <div class="row">
+        <div><label>Random rules</label><input id="bulkN" type="number" value="100000"></div>
+        <div><label>Spread %</label><input id="bulkS" type="number" step="any" value="1"></div>
+      </div>
+      <button id="bulk">Create around current prices</button>
+      <div id="bulkRes" style="font-size:12px;color:var(--dim);margin-top:6px"></div>
+    </section>
+    <section style="margin-top:16px">
+      <h2>Engine</h2>
+      <div class="stats" id="stats"></div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2>Alerts <span id="alertCount"></span></h2>
+      <div class="scroll"><table>
+        <thead><tr><th>#</th><th>time</th><th>symbol</th><th>rule</th><th>price</th><th>fire latency</th></tr></thead>
+        <tbody id="alerts"></tbody></table></div>
+    </section>
+    <section style="margin-top:16px">
+      <h2>My rules</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>id</th><th>symbol</th><th>rule</th><th>last</th><th>status</th><th></th></tr></thead>
+        <tbody id="rules"></tbody></table></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (x, d = 4) => x == null ? '' : (+x).toLocaleString(undefined, { maximumFractionDigits: d });
+const dur = ns => ns < 1e3 ? ns + 'ns' : ns < 1e6 ? (ns / 1e3).toFixed(1) + 'µs' : (ns / 1e6).toFixed(2) + 'ms';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let user = localStorage.getItem('user') || ('user' + Math.floor(Math.random() * 1000));
+$('user').value = user;
+const seen = new Set();
+let lastSeq = 0, ws, alertTotal = 0;
+
+function seqKey() { return 'seq:' + user; }
+
+function connect() {
+  if (ws) { ws.onclose = null; ws.close(); }
+  lastSeq = +(localStorage.getItem(seqKey()) || 0);
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?user=${encodeURIComponent(user)}&since=${lastSeq}`);
+  ws.onopen = () => { $('conn').textContent = 'live'; $('conn').className = 'ok'; };
+  ws.onclose = () => { $('conn').textContent = 'reconnecting…'; $('conn').className = ''; setTimeout(connect, 1000); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.lost) console.warn('lost', m.lost);
+    const tb = $('alerts');
+    const frag = document.createDocumentFragment();
+    for (const a of m.alerts) {
+      if (a.seq <= lastSeq) continue;
+      lastSeq = a.seq;
+      alertTotal++;
+      const tr = document.createElement('tr');
+      tr.className = 'new';
+      tr.innerHTML = `<td>${a.seq}</td><td>${new Date(a.fired / 1e6).toLocaleTimeString()}</td><td>${esc(a.symbol)}</td>` +
+        `<td class="${a.kind}">${a.kind === 'above' ? '≥' : '≤'} ${fmt(a.level)}</td><td>${fmt(a.price)}</td><td>${dur(a.fire_latency_ns)}</td>`;
+      frag.prepend(tr);
+    }
+    tb.prepend(frag);
+    while (tb.children.length > 300) tb.lastChild.remove();
+    $('alertCount').textContent = `(${alertTotal} this session, last #${lastSeq})`;
+    localStorage.setItem(seqKey(), lastSeq);
+  };
+}
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+async function loadRules() {
+  const rules = await api('GET', `/api/rules?user=${encodeURIComponent(user)}&limit=200`);
+  $('rules').innerHTML = rules.map(r => `<tr class="${r.status}"><td>${r.id}</td><td>${esc(r.symbol)}</td>` +
+    `<td class="${r.kind}">${r.kind === 'above' ? '≥' : '≤'} ${fmt(r.level)}</td><td>${fmt(r.last_price)}</td>` +
+    `<td>${r.status}${r.status === 'fired' ? ' @ ' + fmt(r.fired_price) : ''}</td>` +
+    `<td>${r.status === 'active' ? `<button class="ghost" data-del="${r.id}">✕</button>` : ''}</td></tr>`).join('');
+}
+
+async function loadStats() {
+  const s = await api('GET', '/api/stats');
+  const cells = [
+    ['ticks/s', fmt(s.rates.ticks_per_sec, 0)], ['alerts/s', fmt(s.rates.alerts_per_sec, 0)],
+    ['active rules', fmt(s.engine.ActiveRules, 0)], ['symbols', fmt(s.symbols, 0)],
+    ['fire p50', dur(s.fire_latency.p50)], ['fire p99', dur(s.fire_latency.p99)],
+    ['deliver p50', dur(s.deliver_latency.p50)], ['deliver p99', dur(s.deliver_latency.p99)],
+    ['ticks total', fmt(s.engine.Ticks, 0)], ['fired total', fmt(s.engine.Fired, 0)],
+    ['queue', fmt(s.engine.QueueDepth, 0)], ['bad msgs', fmt(s.feed.Bad, 0)],
+  ];
+  $('stats').innerHTML = cells.map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
+}
+
+let symTimer;
+$('sym').addEventListener('input', () => {
+  clearTimeout(symTimer);
+  symTimer = setTimeout(async () => {
+    const q = $('sym').value.trim().toUpperCase();
+    const list = await api('GET', '/api/symbols?q=' + encodeURIComponent(q));
+    $('syms').innerHTML = list.map(s => `<option value="${esc(s.symbol)}">${fmt(s.price)}</option>`).join('');
+    const hit = list.find(s => s.symbol === q);
+    $('last').textContent = hit ? 'last ' + fmt(hit.price) : '';
+    if (hit && !$('level').value) $('level').value = hit.price;
+  }, 150);
+});
+
+$('create').onclick = async () => {
+  $('err').textContent = '';
+  try {
+    await api('POST', '/api/rules', { user, symbol: $('sym').value, kind: $('kind').value, level: parseFloat($('level').value) });
+    loadRules();
+  } catch (e) { $('err').textContent = e.message; }
+};
+
+$('bulk').onclick = async () => {
+  $('bulkRes').textContent = 'creating…';
+  try {
+    const r = await api('POST', '/api/rules/bulk', { user, count: +$('bulkN').value, spread: +$('bulkS').value / 100 });
+    $('bulkRes').textContent = `created ${fmt(r.created, 0)} rules in ${r.took_ms} ms`;
+  } catch (e) { $('bulkRes').textContent = e.message; }
+};
+
+$('rules').onclick = async e => {
+  const id = e.target.dataset.del;
+  if (id) { await api('DELETE', `/api/rules/${id}?user=${encodeURIComponent(user)}`); loadRules(); }
+};
+
+$('user').onchange = () => {
+  user = $('user').value.trim() || user;
+  localStorage.setItem('user', user);
+  $('alerts').innerHTML = ''; alertTotal = 0;
+  connect(); loadRules();
+};
+
+localStorage.setItem('user', user);
+connect(); loadRules(); loadStats();
+setInterval(loadStats, 1000);
+setInterval(loadRules, 2000);
+</script>
+</body>
+</html>
