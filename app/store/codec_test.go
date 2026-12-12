@@ -2,6 +2,8 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -67,7 +69,8 @@ func FuzzCodec(f *testing.F) {
 	f.Add(empty)
 	f.Add([]byte{codecVersion, 200, 200, 200, 200, 1})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		_, _ = decodeState(data)
+		var sc decoder
+		_, _ = sc.decode(data, false)
 		r, err := decodeRecord(data)
 		if err != nil {
 			return
@@ -84,4 +87,76 @@ func FuzzCodec(f *testing.F) {
 			t.Fatalf("re-encoded record does not decode: %v", err)
 		}
 	})
+}
+
+// tickBatch is what one engine commit carries under /eval/ticks load: a few
+// symbols, each with its 8 open candles, 10 rule states and some alerts.
+func tickBatch() *Batch {
+	b := &Batch{}
+	at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	for s := range 4 {
+		sym := fmt.Sprintf("EVAL:lt%d_3", s)
+		b.Symbols = append(b.Symbols, SymbolTS{Symbol: sym, LastTS: at.UnixNano()})
+		for k, iv := range []string{"1min", "5min", "15min", "30min", "45min", "1h", "2h", "4h"} {
+			b.Candles = append(b.Candles, CandleRow{Symbol: sym, Interval: iv, C: market.Candle{TS: 1767225600, Open: 100 + float64(k), High: 101.5, Low: 99, Close: 100.5}})
+		}
+		for i := range 10 {
+			rid := fmt.Sprintf("r_%012x", s*10+i)
+			b.RuleStates = append(b.RuleStates, RuleState{RuleID: rid, Symbol: sym, State: rule.State{Fired: i%2 == 0, Prev: []uint8{2}}})
+			if i%2 == 0 {
+				b.Alerts = append(b.Alerts, alert.Alert{ID: fmt.Sprintf("a_%016x", s*10+i), UserID: fmt.Sprintf("lt-u%d", i), RuleID: rid, Symbol: sym,
+					TriggeredAt: at, DetectedAt: at.Add(time.Millisecond), Values: map[string]any{"price": 100.5}})
+			}
+		}
+	}
+	return b
+}
+
+func BenchmarkEncodeBatch(b *testing.B) {
+	batch := tickBatch()
+	var buf []byte
+	b.ReportAllocs()
+	for b.Loop() {
+		buf, _ = encodeBatch(buf[:0], batch)
+	}
+	b.SetBytes(int64(len(buf)))
+}
+
+func BenchmarkDecodeState(b *testing.B) {
+	p, _ := encodeBatch(nil, tickBatch())
+	var sc decoder
+	b.ReportAllocs()
+	b.SetBytes(int64(len(p)))
+	for b.Loop() {
+		if _, err := sc.decode(p, false); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkDecodeAlerts(b *testing.B) {
+	p, _ := encodeBatch(nil, tickBatch())
+	b.ReportAllocs()
+	b.SetBytes(int64(len(p)))
+	for b.Loop() {
+		if _, err := decodeAlerts(p); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestAppendValuesMatchesJSON(t *testing.T) {
+	for _, v := range []map[string]any{
+		{"price": 100.5}, {"price": 0.0}, {"price": -1e-7}, {"price": 1e21}, {"price": 123456789012345678901234.0},
+		{"price": 3.0, "rsi": 29.99, "sma_20": 1e-9}, {"a b": 1.0}, {"price": "x"}, {"price": 1.0, "n": nil}, {},
+	} {
+		want, _ := json.Marshal(v)
+		got, err := appendValues(nil, v)
+		if err != nil || string(got) != string(want) {
+			t.Errorf("%v: %s, want %s", v, got, want)
+		}
+	}
+	if _, err := appendValues(nil, map[string]any{"p": math.NaN()}); err == nil {
+		t.Error("NaN must fail like json.Marshal")
+	}
 }

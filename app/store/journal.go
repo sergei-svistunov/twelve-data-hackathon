@@ -45,6 +45,7 @@ type Journal struct {
 	mu  sync.RWMutex
 	mem memState
 	err error
+	dec decoder // the writer's, reused for every record
 
 	bytes atomic.Uint64
 	segs  atomic.Int64
@@ -109,8 +110,10 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 	if b.Empty() {
 		return nil
 	}
-	p, err := encodeBatch(nil, b)
+	buf := payloadPool.Get().(*[]byte)
+	p, err := encodeBatch((*buf)[:0], b)
 	if err != nil {
+		payloadPool.Put(buf)
 		return err
 	}
 	if len(p) > journal.DefaultMaxRecord {
@@ -126,6 +129,9 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 	}
 	select {
 	case err := <-r.done:
+		// The writer is done with the payload: decoding copies what it keeps.
+		*buf = p
+		payloadPool.Put(buf)
 		return err
 	case <-s.done:
 		return errors.New("store: journal closed")
@@ -133,6 +139,9 @@ func (s *Journal) Commit(ctx context.Context, b *Batch) error {
 		return ctx.Err()
 	}
 }
+
+// payloadPool reuses record buffers between commits.
+var payloadPool = sync.Pool{New: func() any { return new([]byte) }}
 
 func (s *Journal) stat() {
 	b, n := s.j.Stats()
@@ -173,19 +182,18 @@ func (s *Journal) writer() {
 			s.stat()
 		}
 		if err == nil {
-			recs := make([]*record, len(group))
+			s.mu.Lock()
 			for i, r := range group {
-				if recs[i], err = decodeState(r.payload); err != nil {
-					s.fail(err) // written but not applicable: a bug, stop rather than diverge
+				rec, derr := s.dec.decode(r.payload, false)
+				if derr != nil {
+					err = derr
 					break
 				}
+				s.mem.apply(rec, lsns[i])
 			}
-			if err == nil {
-				s.mu.Lock()
-				for i, r := range recs {
-					s.mem.apply(r, lsns[i])
-				}
-				s.mu.Unlock()
+			s.mu.Unlock()
+			if err != nil {
+				s.fail(err) // written but not applicable: a bug, stop rather than diverge
 			}
 		}
 		for _, r := range group {
@@ -318,23 +326,23 @@ func (s *Journal) AlertsSince(_ context.Context, user string, since time.Time) (
 	sort.SliceStable(refs, func(i, j int) bool { return refs[i].det < refs[j].det })
 	out := make([]alert.Alert, len(refs))
 	// Alerts of one record are adjacent, so one decoded record is enough.
-	var r *record
+	var recAlerts []alertRec
 	var rlsn uint64
 	for i, ref := range refs {
-		if r == nil || rlsn != ref.lsn {
+		if recAlerts == nil || rlsn != ref.lsn {
 			p, err := s.j.ReadAt(ref.lsn)
 			if err != nil {
 				return nil, err
 			}
-			if r, err = decodeRecord(p); err != nil {
+			if recAlerts, err = decodeAlerts(p); err != nil {
 				return nil, err
 			}
 			rlsn = ref.lsn
 		}
-		if int(ref.idx) >= len(r.Alerts) {
+		if int(ref.idx) >= len(recAlerts) {
 			return nil, fmt.Errorf("store: journal record at %d has no alert %d", ref.lsn, ref.idx)
 		}
-		a := r.Alerts[ref.idx]
+		a := recAlerts[ref.idx]
 		out[i] = alert.Alert{ID: a.ID, UserID: a.User, RuleID: a.Rule, Symbol: a.Symbol,
 			TriggeredAt: time.Unix(0, a.Trig).UTC(), DetectedAt: time.Unix(0, a.Det).UTC()}
 		_ = json.Unmarshal(a.Vals, &out[i].Values)

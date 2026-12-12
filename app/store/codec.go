@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strconv"
+	"sync"
 
 	"events/app/market"
 	"events/app/rule"
@@ -38,14 +41,16 @@ type alertRec struct {
 // encodeBatch appends the record of b to dst. It copies everything, so the
 // caller may reuse b's slices as soon as it returns.
 func encodeBatch(dst []byte, b *Batch) ([]byte, error) {
-	e := enc{idx: map[string]int{}}
+	e := encPool.Get().(*enc)
+	defer e.release()
 	e.uint(len(b.Alerts))
 	for i := range b.Alerts {
 		a := &b.Alerts[i]
-		vals, err := json.Marshal(a.Values)
+		vals, err := appendValues(e.vals[:0], a.Values)
 		if err != nil {
 			return dst, err
 		}
+		e.vals = vals
 		e.str(a.ID)
 		e.str(a.UserID)
 		e.str(a.RuleID)
@@ -133,20 +138,27 @@ func decodeRecord(p []byte) (*record, error) {
 	return sc.decode(p, true)
 }
 
-// decodeState parses what apply needs: of the alerts only the user and the
-// detection time (the rest is read back from the journal), and strings are
-// made only for the table entries used.
-func decodeState(p []byte) (*record, error) {
+// decodeAlerts parses only the alerts section, in full: what a read of
+// alerts needs from a record.
+func decodeAlerts(p []byte) ([]alertRec, error) {
 	var sc decoder
-	return sc.decode(p, false)
+	sc.alertsOnly = true
+	r, err := sc.decode(p, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Alerts, nil
 }
 
-// decoder reuses its slices from one record to the next, for replay: the
-// record it returns is valid until the next call. Strings, Prev and Seen are
+// decoder parses what apply needs when not full: of the alerts only the
+// user and the detection time (the rest is read back from the journal), and
+// strings only for the table entries used. It reuses its slices from one
+// record to the next: the record it returns is valid until the next call. Strings, Prev and Seen are
 // always fresh, so state taken from a record may be kept.
 type decoder struct {
-	d dec
-	r record
+	d          dec
+	r          record
+	alertsOnly bool
 }
 
 func resize[T any](s []T, n int) []T {
@@ -185,6 +197,12 @@ func (sc *decoder) decode(p []byte, full bool) (*record, error) {
 		d.int()
 		a.Det = d.int()
 		d.raw()
+	}
+	if sc.alertsOnly {
+		if d.bad {
+			return nil, errCorrupt
+		}
+		return r, nil
 	}
 	r.RuleStates = resize(r.RuleStates, d.count(4))
 	for i := range r.RuleStates {
@@ -248,6 +266,83 @@ type enc struct {
 	b    []byte
 	strs []string
 	idx  map[string]int
+	vals []byte
+}
+
+// encPool keeps encoders: their buffers and string index are reused by the
+// next commit instead of reallocated.
+var encPool = sync.Pool{New: func() any { return &enc{idx: map[string]int{}} }}
+
+func (e *enc) release() {
+	clear(e.strs) // do not keep the caller's strings alive
+	e.b, e.strs, e.vals = e.b[:0], e.strs[:0], e.vals[:0]
+	clear(e.idx)
+	encPool.Put(e)
+}
+
+// appendValues appends the JSON of an alert's values, byte for byte what
+// json.Marshal writes. Values are numbers in practice (price, operands), so
+// those are formatted directly; anything else goes through json.Marshal.
+func appendValues(dst []byte, v map[string]any) ([]byte, error) {
+	if len(v) > 8 {
+		return appendMarshal(dst, v)
+	}
+	var keys [8]string
+	n := 0
+	for k, x := range v {
+		f, ok := x.(float64)
+		if !ok || !plainKey(k) || math.IsNaN(f) || math.IsInf(f, 0) {
+			return appendMarshal(dst, v)
+		}
+		keys[n] = k
+		n++
+	}
+	slices.Sort(keys[:n])
+	dst = append(dst, '{')
+	for i, k := range keys[:n] {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = append(dst, '"')
+		dst = append(dst, k...)
+		dst = append(dst, '"', ':')
+		dst = appendJSONFloat(dst, v[k].(float64))
+	}
+	return append(dst, '}'), nil
+}
+
+func appendMarshal(dst []byte, v map[string]any) ([]byte, error) {
+	p, err := json.Marshal(v)
+	return append(dst, p...), err
+}
+
+// plainKey: a key json.Marshal writes as is, with no escaping.
+func plainKey(k string) bool {
+	for i := 0; i < len(k); i++ {
+		switch c := k[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '.', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// appendJSONFloat formats f as encoding/json does for float64.
+func appendJSONFloat(b []byte, f float64) []byte {
+	format := byte('f')
+	if a := math.Abs(f); a != 0 && (a < 1e-6 || a >= 1e21) {
+		format = 'e'
+	}
+	b = strconv.AppendFloat(b, f, format, -1, 64)
+	if format == 'e' {
+		// e-09 becomes e-9, as encoding/json writes it.
+		if n := len(b); n >= 4 && b[n-4] == 'e' && b[n-3] == '-' && b[n-2] == '0' {
+			b[n-2] = b[n-1]
+			b = b[:n-1]
+		}
+	}
+	return b
 }
 
 func (e *enc) byte(v byte) { e.b = append(e.b, v) }
