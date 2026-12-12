@@ -58,7 +58,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	eng := engine.New(db, log, runtime.NumCPU())
 	if key := os.Getenv("TD_API_KEY"); key != "" {
