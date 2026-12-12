@@ -67,6 +67,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	}
 	eng.Start()
 	defer eng.Stop()
+	go eng.LogStats(ctx, time.Minute)
 
 	if feedURL == "" {
 		feedURL = "wss://ws.twelvedata.com/v1/quotes/price?apikey=" + os.Getenv("TD_API_KEY")

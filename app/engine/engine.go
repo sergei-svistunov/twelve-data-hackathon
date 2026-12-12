@@ -5,10 +5,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
-	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,7 +21,11 @@ import (
 type Tick struct {
 	Symbol string
 	Price  float64
-	TS     time.Time
+	// TS is the market time of the tick; candles are bucketed by it.
+	TS time.Time
+	// Recv, when set, is when the tick reached the service and becomes the
+	// alert's triggered_at: the WebSocket timestamp is minute-aligned.
+	Recv time.Time
 }
 
 type Engine struct {
@@ -35,16 +39,23 @@ type Engine struct {
 	// symbols up with recent closed candles.
 	Candles market.CandleSource
 
+	commits chan *commitReq
+	cwg     sync.WaitGroup
+	warm    *warmer
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	mu     sync.Mutex
 	closed bool
 	work   sync.WaitGroup
+
+	stats counters
 }
 
 func New(db *sqlite.DB, log *slog.Logger, shards int) *Engine {
-	e := &Engine{db: db, log: log}
+	e := &Engine{db: db, log: log, commits: make(chan *commitReq, shards)}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
+	e.warm = newWarmer(e)
 	for i := 0; i < shards; i++ {
 		e.shards = append(e.shards, newShard(e))
 	}
@@ -52,6 +63,11 @@ func New(db *sqlite.DB, log *slog.Logger, shards int) *Engine {
 }
 
 func (e *Engine) Start() {
+	e.cwg.Add(1)
+	go func() {
+		defer e.cwg.Done()
+		e.committer()
+	}()
 	for _, s := range e.shards {
 		e.wg.Add(1)
 		go func() {
@@ -59,6 +75,7 @@ func (e *Engine) Start() {
 			s.run()
 		}()
 	}
+	e.warm.start()
 }
 
 // beginWork registers a background goroutine unless the engine is stopping.
@@ -82,13 +99,20 @@ func (e *Engine) Stop() {
 		close(s.in)
 	}
 	e.wg.Wait()
+	close(e.commits)
+	e.cwg.Wait()
 }
 
-func (e *Engine) shardOf(symbol string) *shard {
-	h := fnv.New32a()
-	h.Write([]byte(symbol))
-	return e.shards[int(h.Sum32())%len(e.shards)]
+func (e *Engine) shardIdx(symbol string) int {
+	h := uint32(2166136261)
+	for i := 0; i < len(symbol); i++ {
+		h ^= uint32(symbol[i])
+		h *= 16777619
+	}
+	return int(h % uint32(len(e.shards)))
 }
+
+func (e *Engine) shardOf(symbol string) *shard { return e.shards[e.shardIdx(symbol)] }
 
 // Load restores rules and their edge state; call before Start-ing feeds.
 func (e *Engine) Load(ctx context.Context, rules *rule.Repository) error {
@@ -127,17 +151,17 @@ func (e *Engine) AddRule(user string, r *rule.Rule, restored map[string]rule.Sta
 		if !ok {
 			st = r.NewState()
 		}
-		e.shardOf(sym).in <- addSlot{user: user, rule: r, symbol: sym, state: st}
+		e.shardOf(sym).in <- &addSlot{user: user, rule: r, symbol: sym, state: st}
 	}
 }
 
 func (e *Engine) RemoveRule(id string, symbols []string) {
 	for _, sym := range symbols {
-		e.shardOf(sym).in <- removeSlot{ruleID: id, symbol: sym}
+		e.shardOf(sym).in <- &removeSlot{ruleID: id, symbol: sym}
 	}
 }
 
-// Sync waits until every shard has processed everything sent before the call.
+// Sync waits until every shard has processed, and committed, everything sent before the call.
 func (e *Engine) Sync() {
 	done := make(chan struct{}, len(e.shards))
 	for _, s := range e.shards {
@@ -148,37 +172,60 @@ func (e *Engine) Sync() {
 	}
 }
 
-// Ingest feeds ticks into the engine. With wait=true it returns only after
-// every tick has been checked and its alerts are committed.
+var batchPool = sync.Pool{New: func() any { return &tickBatch{ticks: make([]Tick, 0, 8)} }}
+
+func getBatch() *tickBatch { return batchPool.Get().(*tickBatch) }
+
+func putBatch(b *tickBatch) {
+	if cap(b.ticks) > 4096 {
+		return
+	}
+	clear(b.ticks)
+	b.ticks, b.done = b.ticks[:0], nil
+	batchPool.Put(b)
+}
+
+var groupPool = sync.Pool{New: func() any { return new([]*tickBatch) }}
+
+// Ingest feeds ticks into the engine; the slice can be reused once it
+// returns. With wait=true it returns only after every tick has been checked
+// and its alerts are committed.
 func (e *Engine) Ingest(ticks []Tick, wait bool) error {
-	if len(ticks) == 0 {
+	switch len(ticks) {
+	case 0:
 		return nil
+	case 1:
+		b := getBatch()
+		b.ticks = append(b.ticks, ticks[0])
+		return e.send(e.shards[e.shardIdx(ticks[0].Symbol)], b, wait)
 	}
-	if len(e.shards) == 1 {
-		return e.send(e.shards[0], ticks, wait)
+	gp := groupPool.Get().(*[]*tickBatch)
+	groups := *gp
+	if len(groups) < len(e.shards) {
+		groups = make([]*tickBatch, len(e.shards))
 	}
-	groups := make([][]Tick, len(e.shards))
-	idx := make(map[*shard]int, len(e.shards))
-	for i, s := range e.shards {
-		idx[s] = i
+	for i := range ticks {
+		k := e.shardIdx(ticks[i].Symbol)
+		if groups[k] == nil {
+			groups[k] = getBatch()
+		}
+		groups[k].ticks = append(groups[k].ticks, ticks[i])
 	}
-	for _, t := range ticks {
-		i := idx[e.shardOf(t.Symbol)]
-		groups[i] = append(groups[i], t)
-	}
-	var first error
 	var results []chan error
-	for i, g := range groups {
-		if len(g) == 0 {
+	for k, b := range groups {
+		if b == nil {
 			continue
 		}
-		var done chan error
+		groups[k] = nil
 		if wait {
-			done = make(chan error, 1)
-			results = append(results, done)
+			b.done = make(chan error, 1)
+			results = append(results, b.done)
 		}
-		e.shards[i].in <- tickBatch{ticks: g, done: done}
+		e.shards[k].in <- b
 	}
+	*gp = groups
+	groupPool.Put(gp)
+	var first error
 	for _, c := range results {
 		if err := <-c; err != nil && first == nil {
 			first = err
@@ -187,16 +234,15 @@ func (e *Engine) Ingest(ticks []Tick, wait bool) error {
 	return first
 }
 
-func (e *Engine) send(s *shard, ticks []Tick, wait bool) error {
-	var done chan error
-	if wait {
-		done = make(chan error, 1)
+func (e *Engine) send(s *shard, b *tickBatch, wait bool) error {
+	if !wait {
+		s.in <- b
+		return nil
 	}
-	s.in <- tickBatch{ticks: ticks, done: done}
-	if wait {
-		return <-done
-	}
-	return nil
+	done := make(chan error, 1)
+	b.done = done
+	s.in <- b
+	return <-done
 }
 
 type msg interface{}
@@ -262,104 +308,152 @@ type shard struct {
 	syms     map[string]*symState
 	dirty    []*slot
 	dirtyIvs []*ivState
+	// alerts and waiters wait for the next commit, which happens once the
+	// input queue is drained, so a burst of messages shares one transaction.
+	alerts  []alert.Alert
+	recv    []time.Time
+	waiters []chan error
+	prev    []uint8
+	req     commitReq
 }
 
 func newShard(e *Engine) *shard {
-	return &shard{e: e, in: make(chan msg, 256), syms: make(map[string]*symState)}
+	s := &shard{e: e, in: make(chan msg, 1024), syms: make(map[string]*symState)}
+	s.req.done = make(chan error, 1)
+	return s
 }
 
-const flushEvery = time.Second
+const (
+	flushEvery = time.Second
+	// maxDrain bounds how many queued messages share one commit, so alerts of
+	// early messages are not held back by a long queue.
+	maxDrain = 1024
+)
 
 func (s *shard) run() {
 	tick := time.NewTicker(flushEvery)
 	defer tick.Stop()
-	ctx := context.Background()
 	for {
 		select {
 		case m, ok := <-s.in:
 			if !ok {
-				s.flush(ctx, nil)
+				s.commit()
 				return
 			}
-			s.handle(ctx, m)
+			s.handle(m)
+			open := s.drain()
+			if len(s.alerts) > 0 || len(s.waiters) > 0 {
+				s.commit()
+			}
+			if !open {
+				s.commit()
+				return
+			}
 		case <-tick.C:
 			if len(s.dirty) > 0 || len(s.dirtyIvs) > 0 {
-				if err := s.flush(ctx, nil); err != nil {
-					s.e.log.Error("flush rule state", "err", err)
-				}
+				s.commit()
 			}
 		}
 	}
 }
 
-func (s *shard) handle(ctx context.Context, m msg) {
-	switch v := m.(type) {
-	case tickBatch:
-		err := s.ticks(ctx, v.ticks, v.done != nil)
-		if v.done != nil {
-			v.done <- err
+// drain handles the messages already queued; it reports false once the input is closed.
+func (s *shard) drain() bool {
+	for range maxDrain {
+		select {
+		case m, ok := <-s.in:
+			if !ok {
+				return false
+			}
+			s.handle(m)
+		default:
+			return true
 		}
-	case addSlot:
+	}
+	return true
+}
+
+func (s *shard) handle(m msg) {
+	switch v := m.(type) {
+	case *tickBatch:
+		s.ticks(v.ticks)
+		if v.done != nil {
+			s.waiters = append(s.waiters, v.done)
+		}
+		putBatch(v)
+	case *addSlot:
 		sym := s.syms[v.symbol]
 		if sym == nil {
 			sym = &symState{symbol: v.symbol}
 			s.syms[v.symbol] = sym
 		}
 		sym.slots = append(sym.slots, &slot{user: v.user, rule: v.rule, symbol: v.symbol, st: v.state})
+		s.e.warm.rules(v.symbol, 1)
 		for _, ind := range v.rule.Indicators {
 			s.attach(sym, ind)
 		}
-	case removeSlot:
-		if sym := s.syms[v.symbol]; sym != nil {
-			for i, sl := range sym.slots {
-				if sl.rule.ID == v.ruleID {
-					sl.gone = true
-					sym.slots = append(sym.slots[:i], sym.slots[i+1:]...)
-					for _, ind := range sl.rule.Indicators {
-						s.detach(sym, ind)
-					}
-					break
-				}
-			}
-		}
+	case *removeSlot:
+		s.remove(v)
 	case warmup:
 		s.onWarmup(v)
 	case barrier:
+		s.commit()
 		v.done <- struct{}{}
 	}
 }
 
-func (s *shard) ticks(ctx context.Context, ticks []Tick, sync bool) error {
-	var alerts []alert.Alert
+func (s *shard) remove(v *removeSlot) {
+	sym := s.syms[v.symbol]
+	if sym == nil {
+		return
+	}
+	for i, sl := range sym.slots {
+		if sl.rule.ID != v.ruleID {
+			continue
+		}
+		sl.gone = true
+		sym.slots = slices.Delete(sym.slots, i, i+1)
+		s.e.warm.rules(v.symbol, -1)
+		for _, ind := range sl.rule.Indicators {
+			s.detach(sym, ind)
+		}
+		break
+	}
+	if len(sym.slots) == 0 && len(sym.ivs) == 0 {
+		delete(s.syms, v.symbol)
+	}
+}
+
+// ticks evaluates the rules of each tick's symbol. A symbol without rules has
+// no state: a rule added later only reads ticks that arrive after it.
+func (s *shard) ticks(ticks []Tick) {
+	s.e.stats.ticks.Add(int64(len(ticks)))
 	for i := range ticks {
 		t := &ticks[i]
 		sym := s.syms[t.Symbol]
 		if sym == nil {
-			sym = &symState{symbol: t.Symbol}
-			s.syms[t.Symbol] = sym
+			continue
 		}
 		s.advance(sym, t)
 		sym.price, sym.hasPrice = t.Price, true
 		for _, sl := range sym.slots {
+			fired := sl.st.Fired
+			if len(sl.st.Prev) > 0 {
+				s.prev = append(s.prev[:0], sl.st.Prev...)
+			}
 			if sl.rule.Step(sym, &sl.st) {
-				alerts = append(alerts, s.alertFor(sl, sym, t))
-				s.markDirty(sl)
-			} else if sl.rule.Slots() > 0 {
+				s.alerts = append(s.alerts, s.alertFor(sl, t))
+				recv := t.Recv
+				if recv.IsZero() {
+					recv = time.Now()
+				}
+				s.recv = append(s.recv, recv)
+			}
+			if fired != sl.st.Fired || len(sl.st.Prev) > 0 && !bytes.Equal(s.prev, sl.st.Prev) {
 				s.markDirty(sl)
 			}
 		}
 	}
-	if len(alerts) == 0 && !sync {
-		return nil
-	}
-	if err := s.flush(ctx, alerts); err != nil {
-		s.e.log.Error("commit alerts", "err", err)
-		return err
-	}
-	if len(alerts) > 0 && s.e.OnAlerts != nil {
-		s.e.OnAlerts(alerts)
-	}
-	return nil
 }
 
 // advance feeds the tick to the candle builders. A tick that opens a new
@@ -385,50 +479,66 @@ func (s *shard) markDirty(sl *slot) {
 	}
 }
 
-func (s *shard) alertFor(sl *slot, sym *symState, t *Tick) alert.Alert {
-	vals := map[string]any{"price": t.Price}
+// alertFor builds the alert of a firing slot. For feed ticks detected_at is
+// triggered_at plus the monotonic time since receipt, so a step of the wall
+// clock cannot show up as detection latency.
+func (s *shard) alertFor(sl *slot, t *Tick) alert.Alert {
+	at, det := t.TS.UTC(), time.Now()
+	if !t.Recv.IsZero() {
+		at = t.Recv.UTC().Truncate(time.Millisecond)
+		if el := det.Sub(t.Recv); el >= 0 {
+			det = at.Add(el)
+		}
+	}
 	return alert.Alert{
 		ID: alert.NewID(), UserID: sl.user, RuleID: sl.rule.ID, Symbol: sl.symbol,
-		TriggeredAt: t.TS.UTC(), DetectedAt: time.Now().UTC(), Values: vals,
+		TriggeredAt: at, DetectedAt: det.UTC(), Values: map[string]any{"price": t.Price},
 	}
 }
 
-// flush commits alerts together with every dirty rule state in one transaction.
-func (s *shard) flush(ctx context.Context, alerts []alert.Alert) error {
-	if len(alerts) == 0 && len(s.dirty) == 0 && len(s.dirtyIvs) == 0 {
-		return nil
+// commit makes pending alerts durable together with every dirty rule state
+// and candle in one transaction, then notifies. On failure everything stays
+// pending and is retried with the next commit.
+func (s *shard) commit() {
+	if len(s.alerts) == 0 && len(s.dirty) == 0 && len(s.dirtyIvs) == 0 {
+		s.release(nil)
+		return
 	}
-	err := s.e.db.Tx(ctx, func(tx *sql.Tx) error {
-		for i := range alerts {
-			if err := alert.Insert(ctx, tx, &alerts[i]); err != nil {
-				return err
-			}
-		}
-		for _, sl := range s.dirty {
-			if sl.gone {
-				continue
-			}
-			if err := rule.SaveState(ctx, tx, sl.rule.ID, sl.symbol, &sl.st); err != nil {
-				return err
-			}
-		}
-		for _, iv := range s.dirtyIvs {
-			if err := iv.write(ctx, tx); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	s.req.alerts, s.req.slots, s.req.ivs = s.alerts, s.dirty, s.dirtyIvs
+	s.e.commits <- &s.req
+	err := <-s.req.done
 	if err != nil {
-		return err
+		s.e.log.Error("commit alerts and rule state", "err", err)
+		s.release(err)
+		return
 	}
 	for _, sl := range s.dirty {
 		sl.dirty = false
 	}
+	clear(s.dirty)
 	s.dirty = s.dirty[:0]
 	for _, iv := range s.dirtyIvs {
 		iv.written()
 	}
+	clear(s.dirtyIvs)
 	s.dirtyIvs = s.dirtyIvs[:0]
-	return nil
+	now := time.Now()
+	for _, r := range s.recv {
+		s.e.stats.latency.Record(now.Sub(r).Nanoseconds())
+	}
+	s.recv = s.recv[:0]
+	if len(s.alerts) > 0 && s.e.OnAlerts != nil {
+		s.e.OnAlerts(s.alerts)
+	}
+	clear(s.alerts)
+	s.alerts = s.alerts[:0]
+	s.release(nil)
+}
+
+func (s *shard) release(err error) {
+	for _, w := range s.waiters {
+		w <- err
+	}
+	clear(s.waiters)
+	s.waiters = s.waiters[:0]
 }

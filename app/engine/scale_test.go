@@ -1,0 +1,113 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestTriggeredAtIsReceiveTimeForFeedTicks(t *testing.T) {
+	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	gt := `{"symbols":["%s"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":10}}}`
+	e.AddRule("u1", mustRule(t, repo, "ws", fmt.Sprintf(gt, "BTC/USD")), nil)
+	e.AddRule("u1", mustRule(t, repo, "ev", fmt.Sprintf(gt, "EVAL:A")), nil)
+	e.Sync()
+	minute := time.Unix(1_800_000_000, 0).UTC().Truncate(time.Minute)
+	recv := minute.Add(42*time.Second + 123456789*time.Nanosecond)
+	if err := e.Ingest([]Tick{{Symbol: "BTC/USD", Price: 11, TS: minute, Recv: recv}}, true); err != nil {
+		t.Fatal(err)
+	}
+	evalTS := minute.Add(7 * time.Second)
+	if err := e.Ingest([]Tick{{Symbol: "EVAL:A", Price: 11, TS: evalTS}}, true); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]time.Time{}
+	for _, a := range alertsOf(t, db) {
+		got[a.RuleID] = a.TriggeredAt
+	}
+	if want := recv.Truncate(time.Millisecond); !got["ws"].Equal(want) {
+		t.Fatalf("feed tick: triggered_at %v, want receive time %v", got["ws"], want)
+	}
+	if !got["ev"].Equal(evalTS) {
+		t.Fatalf("eval tick: triggered_at %v, want tick timestamp %v", got["ev"], evalTS)
+	}
+}
+
+func TestThresholdRefiresAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "e.db")
+	db, e, repo := open(t, path)
+	r := mustRule(t, repo, "r1", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":10}}}`)
+	e.AddRule("u1", r, nil)
+	e.Sync()
+	if err := e.Ingest([]Tick{tick("EVAL:A", 11, 0), tick("EVAL:A", 9, 1)}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.Stop()
+	_ = db.Close()
+
+	db, e, repo = open(t, path)
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	if err := e.Load(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Ingest([]Tick{tick("EVAL:A", 12, 2)}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(alertsOf(t, db)); got != 2 {
+		t.Fatalf("the condition went false before the restart, so it must fire again: %d alerts", got)
+	}
+}
+
+func TestSymbolStateReleasedWithLastRule(t *testing.T) {
+	db, e, repo := open(t, filepath.Join(t.TempDir(), "e.db"))
+	defer func() { _ = db.Close() }()
+	defer e.Stop()
+	r := mustRule(t, repo, "r1", `{"symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"indicator":{"name":"sma","interval":"1min","time_period":3}}}}`)
+	e.AddRule("u1", r, nil)
+	e.Sync()
+	if err := e.Ingest([]Tick{tick("EVAL:A", 1, 0), tick("EVAL:B", 1, 0), tick("EVAL:C", 1, 0)}, true); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		n := 0
+		for _, s := range e.shards {
+			n += len(s.syms)
+		}
+		return n
+	}
+	if got := count(); got != 2 {
+		t.Fatalf("symbols with state: %d, want 2 (a symbol without rules keeps none)", got)
+	}
+	e.RemoveRule(r.ID, r.Symbols)
+	e.Sync()
+	if got := count(); got != 0 {
+		t.Fatalf("symbols with state after removing the last rule: %d", got)
+	}
+}
+
+func TestWarmUpPrefersSymbolsWithMoreRules(t *testing.T) {
+	w := newWarmer(&Engine{})
+	for sym, n := range map[string]int{"A": 1, "B": 5, "C": 3} {
+		w.rules(sym, n)
+		w.request(nil, sym, "1min", 200)
+	}
+	w.request(nil, "C", "5min", 200)
+	w.cancel("C", "5min")
+	var order []string
+	for {
+		k, r, _ := w.next()
+		if r == nil {
+			break
+		}
+		order = append(order, k.symbol+"/"+k.interval)
+	}
+	if want := []string{"B/1min", "C/1min", "A/1min"}; !slices.Equal(order, want) {
+		t.Fatalf("fetch order %v, want %v", order, want)
+	}
+}

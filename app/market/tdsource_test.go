@@ -19,7 +19,7 @@ func newTestSource(h http.HandlerFunc, now string) (*TDSource, *httptest.Server)
 	srv := httptest.NewServer(h)
 	s := NewTDSource("secret-key")
 	s.BaseURL = srv.URL
-	s.MinGap = 0
+	s.Limiter = nil
 	at, _ := time.Parse(time.RFC3339, now)
 	s.Now = func() time.Time { return at }
 	return s, srv
@@ -29,7 +29,7 @@ func TestTDSourceDropsInProgressCandle(t *testing.T) {
 	var query map[string][]string
 	s, srv := newTestSource(func(w http.ResponseWriter, r *http.Request) {
 		query = r.URL.Query()
-		w.Write([]byte(seriesJSON))
+		_, _ = w.Write([]byte(seriesJSON))
 	}, "2026-12-12T15:12:30Z")
 	defer srv.Close()
 
@@ -57,7 +57,7 @@ func TestTDSourceDropsInProgressCandle(t *testing.T) {
 }
 
 func TestTDSourceKeepsLastClosedWhenMarketIsClosed(t *testing.T) {
-	s, srv := newTestSource(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(seriesJSON)) }, "2026-12-12T18:00:00Z")
+	s, srv := newTestSource(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(seriesJSON)) }, "2026-12-12T18:00:00Z")
 	defer srv.Close()
 	got, err := s.Candles(context.Background(), "AAPL", "5min", 10)
 	if err != nil || len(got) != 4 || got[3].Close != 4.2 {
@@ -68,7 +68,7 @@ func TestTDSourceKeepsLastClosedWhenMarketIsClosed(t *testing.T) {
 func TestTDSourceErrorRedactsKey(t *testing.T) {
 	s, srv := newTestSource(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		w.Write([]byte(`{"code":429,"message":"run out of API credits","status":"error"}`))
+		_, _ = w.Write([]byte(`{"code":429,"message":"run out of API credits","status":"error"}`))
 	}, "2026-12-12T15:12:30Z")
 	_, err := s.Candles(context.Background(), "BTC/USD", "5min", 3)
 	if err == nil || !strings.Contains(err.Error(), "run out of API credits") {

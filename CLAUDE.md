@@ -31,14 +31,15 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 - `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`).
 - `app/rule` — rule model (operands, condition tree, validation errors with JSON paths), edge-triggered evaluator (`Rule.Step` + `State`), repository, service, controller. Add an operand: new type + entry in `operandParsers`.
-- `app/engine` — stream engine: shards own their symbols' rule slots; alerts + dirty rule state commit in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`).
+- `app/engine` — stream engine: shards own their symbols' rule slots; a shard drains its queue, then one committer goroutine writes the alerts + changed rule state of all shards in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`) and copies the ticks. Warm-ups go through a priority queue (`warm.go`).
 - `app/daily` — live daily rules: one owner goroutine, one `/time_series` per symbol per refresh (price indicators computed locally), polled after 00:00 UTC; progress in `daily_state`.
 - `app/news` — news rules: one owner goroutine polls `/press_releases` per symbol (shared by all rules, at most 200 polls/min, background priority); seen item ids per (rule, symbol) in `news_state`, committed with the alerts.
 - `app/alert` — alert model, repository, `GET /users/{id}/alerts`.
 - `app/eval` — `POST /eval/ticks` (public, no auth: organizers dropped the token requirement; all-or-nothing, per-symbol ordering persisted in `symbol_state`).
 - `app/feed` — Twelve Data WebSocket worker with ref-counted dynamic subscriptions; uses the zero-alloc `internal/feed.ParsePrice`.
 - `app/platform/{sqlite,server,config,runtime}` — DB (WAL, synchronous=FULL, one writer), gin router + middleware, `.env` loader, wiring of rules to engine/feed.
-- `internal/feed` (price parser), `internal/num` (fast number parsing) — kept from the prototype.
+- `internal/feed` (price parser, `Sim` WebSocket server speaking the Twelve Data protocol), `internal/num` (fast number parsing), `internal/stats` (lock-free latency histogram).
+- `app/loadtest` + `events loadtest` — in-process load test of the real engine (`--mode direct|sync|ws`); reports ticks/s, receipt-to-commit latency, heap/RSS per second.
 
 ## Commands
 
@@ -64,6 +65,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - `.remember/` is local session-memory data from a Claude Code plugin; it is self-gitignored and not part of the project.
 - Engine rule commands and ticks share one channel per shard (ordered); call `e.Sync()` after `AddRule` in tests before relying on it.
 - Twelve Data tick `timestamp` is minute-aligned. Decision (user): for WebSocket ticks `triggered_at` is the receive time (latency stays honest, level 5 needs < 1 s); candles are still bucketed by the feed timestamp. `/eval/ticks` uses the request timestamp for both.
+- WSL2 steps the wall clock by ~2 s every ~30 s: measure latency on the monotonic clock (`time.Since` on an untouched `time.Now()`; `.UTC()` strips it).
 - Demo key (`apikey=demo`) only serves AAPL, EUR/USD, BTC/USD over REST and has no WebSocket; the real key has plan 610 credits/min.
 - `pkill -f <pattern>` kills your own shell when the pattern appears in the command line; use `pkill -x events`.
 - Playwright screenshots must be saved under `.playwright-mcp/` (globally gitignored); other paths are rejected.

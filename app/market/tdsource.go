@@ -26,48 +26,37 @@ func IntervalSeconds(interval string) (int64, bool) {
 	return s, ok
 }
 
+// Limiter paces outgoing requests; Wait blocks until one may be sent.
+type Limiter interface {
+	Wait(ctx context.Context) error
+}
+
 // TDSource fetches closed candles from the Twelve Data /time_series endpoint.
-// Requests are spaced by MinGap so a burst of warm-ups cannot exhaust the
-// per-minute credit budget.
+// Every request first waits on Limiter (nil: unlimited), so a burst of
+// warm-ups cannot exhaust the per-minute credit budget.
 type TDSource struct {
 	BaseURL string
 	APIKey  string
 	Client  *http.Client
 	Now     func() time.Time
-	MinGap  time.Duration
-
-	gate chan struct{}
+	Limiter Limiter
 }
 
+// DefaultWarmupPerMinute leaves room in the 610 credits/minute plan for everything else.
+const DefaultWarmupPerMinute = 300
+
 func NewTDSource(apiKey string) *TDSource {
-	s := &TDSource{
+	return &TDSource{
 		BaseURL: defaultBaseURL, APIKey: apiKey, Now: time.Now,
-		Client: &http.Client{Timeout: 20 * time.Second},
-		MinGap: 200 * time.Millisecond,
-		gate:   make(chan struct{}, 1),
+		Client:  &http.Client{Timeout: 20 * time.Second},
+		Limiter: NewTokenBucket(DefaultWarmupPerMinute, 10),
 	}
-	s.gate <- struct{}{}
-	return s
 }
 
 var apiKeyParam = regexp.MustCompile(`(?i)(apikey=)[^&\s"]+`)
 
 func redact(err error) error {
 	return errors.New(apiKeyParam.ReplaceAllString(err.Error(), "${1}REDACTED"))
-}
-
-// wait takes the single rate-limit slot and releases it after MinGap.
-func (s *TDSource) wait(ctx context.Context) error {
-	if s.gate == nil {
-		return ctx.Err()
-	}
-	select {
-	case <-s.gate:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	time.AfterFunc(s.MinGap, func() { s.gate <- struct{}{} })
-	return nil
 }
 
 type timeSeries struct {
@@ -90,8 +79,10 @@ func (s *TDSource) Candles(ctx context.Context, symbol, interval string, n int) 
 	if !ok {
 		return nil, fmt.Errorf("interval %q is not an intraday interval", interval)
 	}
-	if err := s.wait(ctx); err != nil {
-		return nil, err
+	if s.Limiter != nil {
+		if err := s.Limiter.Wait(ctx); err != nil {
+			return nil, err
+		}
 	}
 	q := url.Values{}
 	q.Set("symbol", symbol)
@@ -108,7 +99,7 @@ func (s *TDSource) Candles(ctx context.Context, symbol, interval string, n int) 
 	if err != nil {
 		return nil, redact(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, redact(err)

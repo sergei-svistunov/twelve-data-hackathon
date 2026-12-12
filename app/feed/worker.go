@@ -2,6 +2,7 @@
 package feed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -17,7 +18,11 @@ import (
 	tdfeed "events/internal/feed"
 )
 
-const heartbeatEvery = 10 * time.Second
+const (
+	heartbeatEvery = 10 * time.Second
+	retryFirst     = time.Minute
+	retryMax       = 30 * time.Minute
+)
 
 type Worker struct {
 	url string
@@ -29,10 +34,21 @@ type Worker struct {
 	conn    *websocket.Conn
 	wake    chan struct{}
 	pending map[string]bool
+	// failed holds symbols the server refused (plan or exchange entitlement)
+	// with the time of the next attempt; they are retried with backoff.
+	failed map[string]retry
+}
+
+type retry struct {
+	at    time.Time
+	delay time.Duration
 }
 
 func NewWorker(url string, eng *engine.Engine, log *slog.Logger) *Worker {
-	return &Worker{url: url, eng: eng, log: log, refs: map[string]int{}, wake: make(chan struct{}, 1), pending: map[string]bool{}}
+	return &Worker{
+		url: url, eng: eng, log: log, refs: map[string]int{}, wake: make(chan struct{}, 1),
+		pending: map[string]bool{}, failed: map[string]retry{},
+	}
 }
 
 var apiKeyParam = regexp.MustCompile(`(?i)(apikey=)[^&\s"]+`)
@@ -70,6 +86,7 @@ func (w *Worker) Unsubscribe(symbols []string) {
 		if w.refs[s]--; w.refs[s] <= 0 {
 			delete(w.refs, s)
 			delete(w.pending, s)
+			delete(w.failed, s)
 			drop = append(drop, s)
 		}
 	}
@@ -78,6 +95,13 @@ func (w *Worker) Unsubscribe(symbols []string) {
 	if conn != nil && len(drop) > 0 {
 		w.send(conn, "unsubscribe", drop)
 	}
+}
+
+// Failed is the number of wanted symbols the server currently refuses.
+func (w *Worker) Failed() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.failed)
 }
 
 func (w *Worker) poke() {
@@ -126,7 +150,7 @@ func (w *Worker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(1 << 20)
 
 	w.mu.Lock()
@@ -136,6 +160,7 @@ func (w *Worker) session(ctx context.Context) error {
 		all = append(all, s)
 	}
 	w.pending = map[string]bool{}
+	w.failed = map[string]retry{}
 	w.mu.Unlock()
 	defer func() {
 		w.mu.Lock()
@@ -149,30 +174,87 @@ func (w *Worker) session(ctx context.Context) error {
 	defer cancel()
 	go w.maintain(ctx, conn)
 
-	var p tdfeed.Price
+	var (
+		p     tdfeed.Price
+		buf   bytes.Buffer
+		names = map[string]string{}
+		tick  = make([]engine.Tick, 1)
+	)
 	for {
-		_, msg, err := conn.Read(ctx)
+		_, rd, err := conn.Reader(ctx)
 		if err != nil {
 			return err
 		}
+		buf.Reset()
+		if _, err := buf.ReadFrom(rd); err != nil {
+			return err
+		}
+		recv := time.Now()
+		msg := buf.Bytes()
 		if !tdfeed.ParsePrice(msg, &p) {
+			w.control(msg)
 			continue
 		}
-		// Ingest hands the slice to a shard goroutine without copying, so each message gets its own.
-		_ = w.eng.Ingest([]engine.Tick{{Symbol: string(p.Sym), Price: p.Price, TS: tickTime(p.TS)}}, false)
+		tick[0] = engine.Tick{Symbol: intern(names, p.Sym), Price: p.Price, TS: tickTime(p.TS), Recv: recv}
+		_ = w.eng.Ingest(tick, false)
 	}
 }
 
-func (w *Worker) subscribeChunks(conn *websocket.Conn, symbols []string) {
-	const chunk = 100
-	for len(symbols) > 0 {
-		n := min(chunk, len(symbols))
-		w.send(conn, "subscribe", symbols[:n])
-		symbols = symbols[n:]
+// intern returns a stable string for a symbol without allocating once seen;
+// the map lives as long as one connection and holds only symbols it streamed.
+func intern(names map[string]string, b []byte) string {
+	if s, ok := names[string(b)]; ok {
+		return s
 	}
+	s := string(b)
+	names[s] = s
+	return s
 }
 
-// maintain sends heartbeats and subscribes to symbols added while connected.
+type subscribeStatus struct {
+	Event   string `json:"event"`
+	Status  string `json:"status"`
+	Success []struct {
+		Symbol string `json:"symbol"`
+	} `json:"success"`
+	Fails []struct {
+		Symbol  string `json:"symbol"`
+		Message string `json:"message"`
+	} `json:"fails"`
+}
+
+// control handles non-price events; subscribe-status fails are logged and retried later.
+func (w *Worker) control(msg []byte) {
+	var st subscribeStatus
+	if json.Unmarshal(msg, &st) != nil || st.Event != "subscribe-status" {
+		return
+	}
+	if len(st.Fails) == 0 {
+		w.log.Info("feed subscribed", "symbols", len(st.Success))
+		return
+	}
+	now := time.Now()
+	w.mu.Lock()
+	for _, f := range st.Fails {
+		if w.refs[f.Symbol] == 0 {
+			continue
+		}
+		r := w.failed[f.Symbol]
+		r.delay = min(max(r.delay*2, retryFirst), retryMax)
+		r.at = now.Add(r.delay)
+		w.failed[f.Symbol] = r
+	}
+	for _, s := range st.Success {
+		delete(w.failed, s.Symbol)
+	}
+	total := len(w.failed)
+	w.mu.Unlock()
+	w.log.Warn("feed subscribe refused", "ok", len(st.Success), "failed", len(st.Fails), "failed_total", total,
+		"first", st.Fails[0].Symbol, "reason", st.Fails[0].Message)
+}
+
+// maintain sends heartbeats, subscribes to symbols added while connected and
+// retries refused ones when their backoff expires.
 func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 	hb := time.NewTicker(heartbeatEvery)
 	defer hb.Stop()
@@ -180,8 +262,21 @@ func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-hb.C:
+		case now := <-hb.C:
 			w.send(conn, "heartbeat", nil)
+			w.mu.Lock()
+			for s, r := range w.failed {
+				if now.After(r.at) {
+					w.pending[s] = true
+					r.at = now.Add(r.delay)
+					w.failed[s] = r
+				}
+			}
+			due := len(w.pending) > 0
+			w.mu.Unlock()
+			if due {
+				w.poke()
+			}
 		case <-w.wake:
 			w.mu.Lock()
 			add := make([]string, 0, len(w.pending))
@@ -193,6 +288,15 @@ func (w *Worker) maintain(ctx context.Context, conn *websocket.Conn) {
 			sort.Strings(add)
 			w.subscribeChunks(conn, add)
 		}
+	}
+}
+
+func (w *Worker) subscribeChunks(conn *websocket.Conn, symbols []string) {
+	const chunk = 100
+	for len(symbols) > 0 {
+		n := min(chunk, len(symbols))
+		w.send(conn, "subscribe", symbols[:n])
+		symbols = symbols[n:]
 	}
 }
 

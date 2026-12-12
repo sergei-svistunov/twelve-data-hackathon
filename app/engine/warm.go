@@ -1,0 +1,158 @@
+package engine
+
+import (
+	"sync"
+	"time"
+
+	"events/app/market"
+)
+
+const (
+	warmWorkers  = 4
+	warmAttempts = 3
+	warmBackoff  = 5 * time.Second
+)
+
+type warmKey struct{ symbol, interval string }
+
+type warmReq struct {
+	s         *shard
+	n         int
+	attempt   int
+	notBefore time.Time
+}
+
+type warmup struct {
+	symbol, interval string
+	candles          []market.Candle
+}
+
+// warmer fetches indicator history for real symbols in the background, most
+// watched symbols first. Shards only enqueue under a short lock, so a burst of
+// thousands of warm-ups never blocks the tick path; the request rate is up to
+// the CandleSource's limiter.
+type warmer struct {
+	e       *Engine
+	mu      sync.Mutex
+	pending map[warmKey]*warmReq
+	nrules  map[string]int
+	wake    chan struct{}
+}
+
+func newWarmer(e *Engine) *warmer {
+	return &warmer{e: e, pending: map[warmKey]*warmReq{}, nrules: map[string]int{}, wake: make(chan struct{}, 1)}
+}
+
+func (w *warmer) start() {
+	for range warmWorkers {
+		if !w.e.beginWork() {
+			return
+		}
+		go func() {
+			defer w.e.work.Done()
+			w.loop()
+		}()
+	}
+}
+
+// rules tracks how many rules watch a real symbol; it is the fetch priority.
+func (w *warmer) rules(symbol string, delta int) {
+	if persisted(symbol) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if n := w.nrules[symbol] + delta; n > 0 {
+		w.nrules[symbol] = n
+	} else {
+		delete(w.nrules, symbol)
+	}
+}
+
+func (w *warmer) request(s *shard, symbol, interval string, n int) {
+	w.mu.Lock()
+	k := warmKey{symbol, interval}
+	if r := w.pending[k]; r != nil {
+		r.n = max(r.n, n)
+	} else {
+		w.pending[k] = &warmReq{s: s, n: n}
+	}
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (w *warmer) cancel(symbol, interval string) {
+	w.mu.Lock()
+	delete(w.pending, warmKey{symbol, interval})
+	w.mu.Unlock()
+}
+
+// next pops the ready request whose symbol has the most rules.
+func (w *warmer) next() (warmKey, *warmReq, time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := time.Now()
+	var best warmKey
+	var br *warmReq
+	wait := time.Duration(0)
+	for k, r := range w.pending {
+		if d := r.notBefore.Sub(now); d > 0 {
+			if wait == 0 || d < wait {
+				wait = d
+			}
+			continue
+		}
+		if br == nil || w.nrules[k.symbol] > w.nrules[best.symbol] {
+			best, br = k, r
+		}
+	}
+	if br != nil {
+		delete(w.pending, best)
+	}
+	return best, br, wait
+}
+
+func (w *warmer) loop() {
+	ctx := w.e.ctx
+	for {
+		k, r, wait := w.next()
+		if r == nil {
+			var timer <-chan time.Time
+			if wait > 0 {
+				timer = time.After(wait)
+			}
+			select {
+			case <-w.wake:
+			case <-timer:
+			case <-ctx.Done():
+				return
+			}
+			continue
+		}
+		cs, err := w.e.Candles.Candles(ctx, k.symbol, k.interval, r.n)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			w.e.log.Warn("warm-up fetch failed", "symbol", k.symbol, "interval", k.interval, "attempt", r.attempt+1, "err", err)
+			if r.attempt++; r.attempt < warmAttempts {
+				r.notBefore = time.Now().Add(warmBackoff << (r.attempt - 1))
+				w.mu.Lock()
+				if _, dup := w.pending[k]; !dup {
+					w.pending[k] = r
+				}
+				w.mu.Unlock()
+				continue
+			}
+			cs = nil
+		}
+		select {
+		case r.s.in <- warmup{symbol: k.symbol, interval: k.interval, candles: cs}:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
