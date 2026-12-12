@@ -61,10 +61,10 @@ type Engine struct {
 	evalSyms atomic.Int64
 }
 
-// maxIdleEvalSymbols bounds the EVAL: symbols that keep candles before any
-// rule uses them: /eval/ticks is public. Past it such ticks are dropped, as
-// they are for real symbols.
-const maxIdleEvalSymbols = 10_000
+// MaxEvalSymbols bounds the EVAL: symbols that keep candles before any rule
+// uses them: /eval/ticks is public. app/eval rejects new symbols past the same
+// bound, so the engine never drops ticks it was given.
+const MaxEvalSymbols = 10_000
 
 func New(db *sqlite.DB, log *slog.Logger, shards int) *Engine {
 	e := &Engine{db: db, log: log, commits: make(chan *commitReq, shards)}
@@ -503,7 +503,7 @@ func (s *shard) ticks(ticks []Tick) {
 		t := &ticks[i]
 		sym := s.syms[t.Symbol]
 		if sym == nil {
-			if !persisted(t.Symbol) || s.e.evalSyms.Load() >= maxIdleEvalSymbols {
+			if !persisted(t.Symbol) || s.e.evalSyms.Load() >= MaxEvalSymbols {
 				continue
 			}
 			s.e.evalSyms.Add(1)

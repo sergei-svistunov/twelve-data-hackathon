@@ -109,11 +109,22 @@ func WarmupSize(name string, p Params) int {
 	if !ok {
 		return 0
 	}
-	n := 5 * s.span(p)
+	return min(max(s.need(p), 200), MaxHistory)
+}
+
+// need is how many closes give the API's value: span+1 for window indicators,
+// 5*span for recursive ones (seeding effects have died out by then).
+func (s spec) need(p Params) int {
 	if s.window {
-		n = s.span(p) + 1
+		return s.span(p) + 1
 	}
-	return min(max(n, 200), MaxHistory)
+	return 5 * s.span(p)
+}
+
+// Converges reports whether MaxHistory closes are enough to match the API.
+func Converges(name string, p Params) bool {
+	s, ok := registry[name]
+	return ok && s.need(p) <= MaxHistory
 }
 
 type ring struct {

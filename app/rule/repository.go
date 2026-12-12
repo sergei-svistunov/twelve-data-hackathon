@@ -81,6 +81,11 @@ type staleError struct {
 
 func (e *staleError) Error() string { return "stored rule " + e.id + ": " + e.err.Error() }
 
+func (e *staleError) Unwrap() error { return ErrStale }
+
+// ErrStale is returned for a stored rule that no longer passes validation.
+var ErrStale = errors.New("rule no longer passes validation; delete it and create it again")
+
 func skipStale(err error) bool {
 	var st *staleError
 	if errors.As(err, &st) {

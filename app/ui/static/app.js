@@ -436,7 +436,10 @@ function renderFeed(freshIds) {
 let lastRuleFlash = null;
 async function pollAlerts() {
   try {
-    const res = await api('GET', `/alerts?since=${encodeURIComponent(state.cursor)}`);
+    // Ask again for the last 10 s: detected_at is stamped before the commit, so
+    // an alert can become visible after a later one; seen ids drop the repeats.
+    const since = new Date(Date.parse(state.cursor) - 10000).toISOString();
+    const res = await api('GET', `/alerts?since=${encodeURIComponent(since)}`);
     setConn(res.ok);
     if (!res.ok) return;
     const fresh = new Set();

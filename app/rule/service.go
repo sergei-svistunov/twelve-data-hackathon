@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"time"
 )
 
@@ -49,7 +50,8 @@ func (s *Service) Get(ctx context.Context, user, id string) (*Rule, error) {
 
 func (s *Service) Delete(ctx context.Context, user, id string) error {
 	r, err := s.repo.Get(ctx, user, id)
-	if err != nil {
+	stale := errors.Is(err, ErrStale)
+	if err != nil && !stale {
 		return err
 	}
 	found, err := s.repo.Delete(ctx, user, id)
@@ -60,7 +62,10 @@ func (s *Service) Delete(ctx context.Context, user, id string) error {
 	if !found {
 		return ErrNotFound
 	}
-	s.rt.RuleRemoved(r)
+	// A stale rule was never loaded into the runtime.
+	if !stale {
+		s.rt.RuleRemoved(r)
+	}
 	return nil
 }
 

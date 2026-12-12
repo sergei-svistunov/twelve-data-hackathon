@@ -62,6 +62,9 @@ func local(ind *rule.Indicator) bool {
 			return false
 		}
 	}
+	if !market.Converges(ind.Name, market.Params(ind.Params)) {
+		return false
+	}
 	_, err := market.New(ind.Name, market.Params(ind.Params))
 	return err == nil
 }

@@ -32,8 +32,8 @@ type Service struct {
 
 const (
 	maxSymbolBytes = 64
-	// maxSymbols bounds the ordering state of this public endpoint.
-	maxSymbols = 100_000
+	// maxSymbols bounds the state of this public endpoint, in step with the engine.
+	maxSymbols = engine.MaxEvalSymbols
 )
 
 func NewService(eng *engine.Engine, db *sqlite.DB) *Service {

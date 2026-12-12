@@ -49,7 +49,7 @@ Rules are indexed by symbol. The engine has one shard goroutine per CPU; a symbo
 
 The WebSocket worker subscribes to the symbols of active stream rules (reference-counted, so many rules on one symbol cost one subscription), re-subscribes after reconnect and sends heartbeats. `EVAL:` symbols never reach the WebSocket. When the last rule on a symbol is deleted, the symbol is unsubscribed and its shard state (price, candles, indicators) is released; a real symbol without rules keeps no state at all.
 
-Symbols the server refuses in `subscribe-status` (`fails`, e.g. "You are not authorized to access XLON data" for exchanges outside the plan) are logged with a running count and retried with backoff (1 minute doubling to 30). A probe with 304 symbols on our key subscribed 142 and refused 162, all for exchange entitlements; no symbol-count limit was hit.
+Symbols the server refuses in `subscribe-status` (`fails`, e.g. "You are not authorized to access XLON data" for exchanges outside the plan) are logged with a running count and retried with backoff (1 minute doubling to 30). A probe with 304 symbols on our key subscribed 142 and refused 162, all for exchange entitlements. A later probe with 1,372 crypto and forex pairs found the plan's cap: about 500 symbols per key are accepted, the rest are refused with "no credits are left to subscribe to any new symbols". The engine itself has no such limit (the load test runs 10,000 symbols through the same worker against a simulated server); on this key the live stream covers at most about 500 symbols at once, and refused symbols keep being retried with the backoff above, so they get in once other subscriptions are released.
 
 ## Stream at scale
 

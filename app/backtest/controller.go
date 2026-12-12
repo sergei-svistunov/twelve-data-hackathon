@@ -47,6 +47,8 @@ func (c *Controller) run(ctx *gin.Context) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "rule " + ruleID + " not found for this user"})
 	case errors.As(err, &reqErr):
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": reqErr.Msg})
+	case errors.Is(err, rule.ErrStale):
+		ctx.JSON(http.StatusConflict, gin.H{"error": "rule " + ruleID + ": " + rule.ErrStale.Error()})
 	case errors.Is(err, twelvedata.ErrRateLimited):
 		ctx.Header("Retry-After", strconv.Itoa(secondsToNextMinute(time.Now())))
 		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "market data rate limit reached, retry shortly"})

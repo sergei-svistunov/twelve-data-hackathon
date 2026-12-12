@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"events/app/rule"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -182,4 +183,19 @@ func TestStaleStoredRuleIsSkippedOnLoad(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("ListByUser: %d rules, err %v", len(list), err)
 	}
+	rt := &countingRuntime{}
+	if err := rule.NewService(repo, rt).Delete(context.Background(), "u1", "stale"); err != nil {
+		t.Fatal("a stale rule must still be deletable:", err)
+	}
+	if rt.removed != 0 {
+		t.Fatal("a stale rule was never in the runtime; it must not be released")
+	}
+	if _, err := repo.Get(context.Background(), "u1", "stale"); !errors.Is(err, rule.ErrNotFound) {
+		t.Fatalf("after delete: %v", err)
+	}
 }
+
+type countingRuntime struct{ removed int }
+
+func (c *countingRuntime) RuleAdded(string, *rule.Rule) {}
+func (c *countingRuntime) RuleRemoved(*rule.Rule)       { c.removed++ }
