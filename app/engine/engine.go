@@ -394,7 +394,9 @@ func (s *shard) run() {
 			}
 			s.handle(m)
 			open := s.drain()
-			if len(s.alerts) > 0 || len(s.waiters) > 0 {
+			// Rule state is committed with the batch that changed it, alert or
+			// not: a Fired reset lost in a crash would swallow the next firing.
+			if len(s.alerts) > 0 || len(s.waiters) > 0 || len(s.dirty) > 0 {
 				s.commit()
 			}
 			if !open {
