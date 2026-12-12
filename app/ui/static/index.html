@@ -25,8 +25,8 @@
 <main class="container-xl py-4">
   <div class="row g-4">
     <div class="col-lg-8">
-      <section class="card shadow-sm mb-4" aria-labelledby="compose-h">
-        <div class="card-body">
+      <section class="panel compose mb-4" aria-labelledby="compose-h">
+        <div>
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
             <h2 id="compose-h" class="h5 mb-0">New rule</h2>
             <div class="btn-group btn-group-sm" role="group" aria-label="Editor mode">
@@ -37,7 +37,7 @@
             </div>
           </div>
 
-          <div class="mb-3" id="templates" aria-label="Templates"></div>
+          <div class="templates mb-3" id="templates" aria-label="Templates"></div>
 
           <div class="sentence-box mb-3" aria-live="polite">
             <div class="small text-secondary mb-1">This rule reads</div>
@@ -57,7 +57,7 @@
               <div class="form-text">The condition is checked separately for every symbol.</div>
             </div>
             <div class="col-md-5">
-              <label class="form-label" for="name">Name <span class="text-secondary">(optional)</span></label>
+              <label class="form-label" for="name">Name <span class="text-secondary fw-normal">(optional)</span></label>
               <input id="name" class="form-control" placeholder="e.g. EUR/USD breakout" autocomplete="off">
             </div>
           </div>
@@ -73,25 +73,25 @@
 
           <div class="d-flex gap-2 mt-3">
             <button id="create" class="btn btn-primary">Create rule</button>
-            <button id="reset" class="btn btn-outline-secondary" type="button">Clear</button>
+            <button id="reset" class="btn btn-quiet" type="button">Clear</button>
           </div>
         </div>
       </section>
 
       <section aria-labelledby="rules-h">
-        <div class="d-flex align-items-baseline justify-content-between mb-2">
-          <h2 id="rules-h" class="h5 mb-0">Active rules <span id="rules-count" class="badge text-bg-secondary ms-1">0</span></h2>
+        <div class="section-head">
+          <h2 id="rules-h" class="h5 mb-0">Active rules <span id="rules-count" class="count">0</span></h2>
         </div>
         <div id="rules" class="vstack gap-3"></div>
       </section>
     </div>
 
     <div class="col-lg-4">
-      <aside class="feed-wrap" aria-labelledby="feed-h">
-        <div class="d-flex align-items-baseline justify-content-between mb-2">
-          <h2 id="feed-h" class="h5 mb-0">Fired alerts <span id="alerts-count" class="badge text-bg-secondary ms-1">0</span></h2>
+      <aside class="feed-wrap panel" aria-labelledby="feed-h">
+        <div class="feed-head">
+          <h2 id="feed-h" class="h5 mb-0">Fired alerts <span id="alerts-count" class="count">0</span></h2>
         </div>
-        <div id="feed" class="list-group shadow-sm"></div>
+        <div id="feed"></div>
       </aside>
     </div>
   </div>

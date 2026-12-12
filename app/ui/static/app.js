@@ -251,7 +251,7 @@ function renderGroup(g, parent, depth) {
   const head = h('div', { class: 'd-flex align-items-center gap-2 mb-2' },
     h('select', { class: 'form-select form-select-sm w-auto fw-semibold', 'aria-label': 'Combine conditions', value: g.mode, onchange: e => { g.mode = e.target.value; renderBuilder(); } },
       opt('all', 'All of these must be true'), opt('any', 'Any one of these is enough')),
-    depth > 0 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary ms-auto', onclick: () => { parent.children.splice(parent.children.indexOf(g), 1); renderBuilder(); } }, 'Remove group') : null);
+    depth > 0 ? h('button', { type: 'button', class: 'btn btn-sm btn-quiet ms-auto', onclick: () => { parent.children.splice(parent.children.indexOf(g), 1); renderBuilder(); } }, 'Remove group') : null);
   el.append(head);
   g.children.forEach(c => {
     if (c.type === 'group') { el.append(renderGroup(c, g, depth + 1)); return; }
@@ -260,11 +260,11 @@ function renderGroup(g, parent, depth) {
       operandEditor(c.left),
       h('select', { class: 'form-select form-select-sm', 'aria-label': 'Operator', value: c.op, onchange: e => { c.op = e.target.value; updatePreview(); } }, OPS.map(([v, l]) => opt(v, l))),
       operandEditor(c.right),
-      h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary remove', 'aria-label': 'Remove condition', disabled: !canRemove, onclick: () => { g.children.splice(g.children.indexOf(c), 1); renderBuilder(); } }, '×')));
+      h('button', { type: 'button', class: 'btn btn-sm btn-icon remove', 'aria-label': 'Remove condition', title: 'Remove condition', disabled: !canRemove, onclick: () => { g.children.splice(g.children.indexOf(c), 1); renderBuilder(); } }, '×')));
   });
-  el.append(h('div', { class: 'd-flex gap-2 mt-2' },
-    h('button', { type: 'button', class: 'btn btn-sm btn-outline-primary', onclick: () => { g.children.push(cmp(newPrice(), 'gt', newValue())); renderBuilder(); } }, 'Add condition'),
-    depth < 3 ? h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', onclick: () => { g.children.push(group(g.mode === 'all' ? 'any' : 'all', [cmp(newPrice(), 'gt', newValue())])); renderBuilder(); } }, 'Add group') : null));
+  el.append(h('div', { class: 'd-flex gap-1 mt-2' },
+    h('button', { type: 'button', class: 'btn btn-sm btn-add', onclick: () => { g.children.push(cmp(newPrice(), 'gt', newValue())); renderBuilder(); } }, '+ Add condition'),
+    depth < 3 ? h('button', { type: 'button', class: 'btn btn-sm btn-quiet', onclick: () => { g.children.push(group(g.mode === 'all' ? 'any' : 'all', [cmp(newPrice(), 'gt', newValue())])); renderBuilder(); } }, '+ Add group') : null));
   return el;
 }
 
@@ -275,8 +275,8 @@ function renderBuilder() {
 
 function renderTemplates() {
   $('#templates').replaceChildren(
-    h('span', { class: 'small text-secondary me-2' }, 'Start from'),
-    ...TEMPLATES.map(([label, make]) => h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary me-1 mb-1', onclick: () => { state.root = make(); setJsonMode(false, true); renderBuilder(); $('#form-error').classList.add('d-none'); } }, label)));
+    h('span', { class: 'tpl-label' }, 'Start from'),
+    ...TEMPLATES.map(([label, make]) => h('button', { type: 'button', class: 'tpl', onclick: () => { state.root = make(); setJsonMode(false, true); renderBuilder(); $('#form-error').classList.add('d-none'); } }, label)));
 }
 
 function setJsonMode(on, silent) {
@@ -343,30 +343,30 @@ function ruleCard(r) {
   const cond = r.condition;
   const m = isDailyCond(cond);
   const fired = state.fired.get(r.rule_id) || 0;
-  const out = h('div', { class: 'backtest-out mt-3 d-none' });
-  const card = h('div', { class: 'card rule-card shadow-sm', id: 'rule-' + r.rule_id },
-    h('div', { class: 'card-body' },
-      h('div', { class: 'd-flex align-items-start gap-2' },
-        h('div', { class: 'me-auto' },
-          r.name ? h('div', { class: 'fw-semibold' }, r.name) : null,
-          h('div', { class: 'meta' }, `${m.news ? 'Each fresh news item' : m.daily ? 'Daily close' : 'Every tick'}, created ${fmtTime(r.created_at)}`)),
-        h('span', { class: `badge ${fired ? 'text-bg-warning' : 'text-bg-light border'}` }, fired ? `Fired ${fired}×` : 'Not fired yet')),
-      h('div', { class: 'rule-sentence my-2' }, ...sentenceNodes(cond, r.symbols)),
-      h('div', { class: 'd-flex gap-2' },
-        h('button', { type: 'button', class: 'btn btn-sm btn-outline-primary', disabled: m.intraday || m.news, title: m.news ? 'News rules fire only on news published after they are created.' : m.intraday ? 'Backtests use daily candles; this rule needs intraday data.' : 'Replay this rule over the last 30 trading days', onclick: () => backtest(r, out) }, 'Backtest 30 days'),
+  const out = h('div', { class: 'backtest-out d-none' });
+  const card = h('article', { class: 'rule-card', id: 'rule-' + r.rule_id },
+    h('div', { class: 'rule-head' },
+      h('div', { class: 'me-auto' },
+        r.name ? h('div', { class: 'rule-name' }, r.name) : null,
+        h('div', { class: 'meta' }, `${m.news ? 'Checks each fresh news item' : m.daily ? 'Checks the daily close' : 'Checks every tick'}, created ${fmtTime(r.created_at)}`)),
+      h('span', { class: fired ? 'fired' : 'fired none' }, fired ? `Fired ${fired}×` : 'Not fired yet')),
+    h('div', { class: 'rule-sentence' }, ...sentenceNodes(cond, r.symbols)),
+    h('div', { class: 'rule-actions' },
+        h('button', { type: 'button', class: 'btn btn-sm btn-quiet', disabled: m.intraday || m.news, title: m.news ? 'News rules fire only on news published after they are created.' : m.intraday ? 'Backtests use daily candles; this rule needs intraday data.' : 'Replay this rule over the last 30 trading days', onclick: () => backtest(r, out) }, 'Backtest 30 days'),
         deleteButton(r)),
-      out));
+    out);
   return card;
 }
 
 function deleteButton(r) {
   let armed = false, timer;
-  const b = h('button', { type: 'button', class: 'btn btn-sm btn-outline-danger ms-auto' }, 'Delete');
+  const b = h('button', { type: 'button', class: 'btn btn-sm btn-quiet danger ms-auto' }, 'Delete');
   b.addEventListener('click', async () => {
     if (!armed) {
       armed = true;
       b.textContent = 'Click again to delete';
-      timer = setTimeout(() => { armed = false; b.textContent = 'Delete'; }, 3000);
+      b.classList.add('armed');
+      timer = setTimeout(() => { armed = false; b.textContent = 'Delete'; b.classList.remove('armed'); }, 3000);
       return;
     }
     clearTimeout(timer);
@@ -386,13 +386,15 @@ async function backtest(r, out) {
     if (!alerts.length) { out.replaceChildren(h('div', { class: 'text-secondary' }, 'It would not have fired in the last 30 trading days.')); return; }
     out.replaceChildren(
       h('div', { class: 'mb-1 fw-semibold' }, `It would have fired ${alerts.length} time${alerts.length > 1 ? 's' : ''}:`),
-      h('table', { class: 'table table-sm mb-0' }, h('tbody', {}, alerts.map(a => h('tr', {}, h('td', {}, a.triggered_at), h('td', { class: 'fw-semibold' }, a.symbol), h('td', { class: 'text-end' }, fmtValues(a.values)))))));
+      h('table', { class: 'table table-sm mb-0' }, h('tbody', {}, alerts.map(a => h('tr', {}, h('td', {}, String(a.triggered_at).slice(0, 10)), h('td', { class: 'fw-semibold' }, a.symbol), h('td', { class: 'text-end' }, fmtValues(a.values)))))));
   } catch (e) { out.replaceChildren(h('div', { class: 'text-danger' }, 'Cannot reach the engine.')); }
 }
 
+function fmtNum(x) { return String(+x.toPrecision(8)); }
+
 function fmtValues(v) {
   if (!v) return '';
-  return Object.entries(v).map(([k, x]) => `${k} ${typeof x === 'number' ? +x.toPrecision(8) : x}`).join(', ');
+  return Object.entries(v).map(([k, x]) => `${k} ${typeof x === 'number' ? fmtNum(x) : x}`).join(', ');
 }
 
 function fmtTime(iso) {
@@ -405,7 +407,7 @@ function fmtTime(iso) {
 function renderRules(flashId) {
   $('#rules-count').textContent = state.rules.length;
   if (!state.rules.length) {
-    $('#rules').replaceChildren(h('div', { class: 'text-secondary p-4 text-center border rounded bg-white' }, 'No rules yet. Pick a template above or build a condition, then create it.'));
+    $('#rules').replaceChildren(h('div', { class: 'empty-state' }, 'No rules yet. Pick a template above or build a condition, then create it.'));
     return;
   }
   const cards = state.rules.slice().reverse().map(ruleCard);
@@ -421,16 +423,23 @@ async function loadRules() {
 function renderFeed(freshIds) {
   $('#alerts-count').textContent = state.alerts.length;
   if (!state.alerts.length) {
-    $('#feed').replaceChildren(h('div', { class: 'list-group-item text-secondary text-center py-4' }, 'Nothing has fired yet. Alerts appear here the moment a rule triggers.'));
+    $('#feed').replaceChildren(h('div', { class: 'empty-state' }, 'Nothing has fired yet. Alerts appear here the moment a rule triggers.'));
     return;
   }
   const names = new Map(state.rules.map(r => [r.rule_id, r.name || conditionText(r.condition)]));
-  $('#feed').replaceChildren(...state.alerts.map(a => h('div', { class: 'list-group-item alert-item' + (freshIds.has(a.alert_id) ? ' fresh' : '') },
-    h('div', { class: 'd-flex justify-content-between gap-2' },
-      h('span', { class: 'sym' }, a.symbol),
-      h('span', { class: 'small text-secondary' }, fmtTime(a.triggered_at))),
-    h('div', { class: 'small' }, names.get(a.rule_id) || 'Deleted rule'),
-    h('div', { class: 'vals' }, fmtValues(a.values)))));
+  $('#feed').replaceChildren(...state.alerts.map(a => {
+    const v = a.values || {};
+    const main = typeof v.price === 'number' ? fmtNum(v.price) : '';
+    const rest = Object.entries(v).filter(([k]) => !(k === 'price' && main)).map(([k, x]) => `${k} ${typeof x === 'number' ? fmtNum(x) : x}`).join(', ');
+    return h('div', { class: 'alert-item' + (freshIds.has(a.alert_id) ? ' fresh' : '') },
+      h('div', { class: 'who' },
+        h('div', { class: 'sym' }, a.symbol),
+        h('div', { class: 'rule' }, names.get(a.rule_id) || 'Deleted rule'),
+        rest ? h('div', { class: 'vals' }, rest) : null),
+      h('div', { class: 'when' },
+        main ? h('div', { class: 'price' }, main) : null,
+        h('time', { datetime: a.triggered_at }, fmtTime(a.triggered_at))));
+  }));
 }
 
 let lastRuleFlash = null;
