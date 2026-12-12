@@ -169,7 +169,11 @@ func (j *Journal) recover(replay func(uint64, []byte) error) error {
 		if bad != nil && !last {
 			return fmt.Errorf("journal: sealed segment %s is corrupt at offset %d", segName(base), good)
 		}
-		if bad != nil && intactAfter(data, good, j.opts.MaxRecord) {
+		// With DeferSync several unsynced records sit in the open segment and
+		// a later one can reach the disk without an earlier one, so intact
+		// records after a bad one are expected after a power failure: they
+		// were never durable and are dropped with it.
+		if bad != nil && !j.opts.DeferSync && intactAfter(data, good, j.opts.MaxRecord) {
 			// A torn write only cuts the end: an intact record after the bad
 			// one means corruption in the middle, and truncating would drop
 			// acknowledged records.
@@ -279,14 +283,20 @@ func scan(data []byte, maxRecord int, fn func(off int, payload []byte) error) (g
 // where a write was torn is not up to the data. The checksummed bytes are
 // bounded; past the bound recovery refuses rather than risk truncating.
 func intactAfter(data []byte, off, maxRecord int) bool {
-	budget := 4*(len(data)-off) + 1<<20
-	for p := off + 1; len(data)-p > headerSize; p++ {
-		if frameAt(data, p, maxRecord) < 0 {
+	// Past ext the segment is the zeros of preallocation: frames are looked
+	// for in what was written, not in the whole file.
+	ext := len(data)
+	for ext > off && data[ext-1] == 0 {
+		ext--
+	}
+	budget := 4*(ext-off) + 1<<20
+	for p := off + 1; ext-p > headerSize; p++ {
+		if frameAt(data, p, ext, maxRecord) < 0 {
 			continue
 		}
 		q := p
-		for q < len(data) {
-			end := frameAt(data, q, maxRecord)
+		for q < ext {
+			end := frameAt(data, q, ext, maxRecord)
 			if end < 0 {
 				break
 			}
@@ -299,36 +309,35 @@ func intactAfter(data []byte, off, maxRecord int) bool {
 			}
 			q = end
 		}
-		// Zeros after the run are the unused rest of a preallocated segment.
-		if q == len(data) || q > p && allZero(data[q:]) {
+		if q >= ext {
 			return true
 		}
 	}
 	return false
 }
 
+// zeroSlack is how many zero bytes a record may end with and still be told
+// from the zeros after the written extent (empty trailing sections of a batch
+// are zero bytes).
+const zeroSlack = 64
+
 // frameAt returns the end of a frame whose header at p is plausible: a length
-// that fits, followed by the end of data, another plausible length or a zero
-// header. -1 if not. It reads no payload, so it is cheap to try at every offset.
-func frameAt(data []byte, p, maxRecord int) int {
+// that fits, followed by another plausible length or by nothing but zeros up
+// to the end of data (ext is the end of the written bytes). -1 if not. It
+// reads no payload, so it is cheap to try at every offset.
+func frameAt(data []byte, p, ext, maxRecord int) int {
 	plausible := func(p int) int {
-		if len(data)-p < headerSize {
+		if ext-p < headerSize {
 			return -1
 		}
 		n := int(binary.LittleEndian.Uint32(data[p:]))
-		if n == 0 || n > maxRecord || n > len(data)-p-headerSize {
+		if n == 0 || n > maxRecord || n > len(data)-p-headerSize || p+headerSize+n > ext+zeroSlack {
 			return -1
 		}
 		return p + headerSize + n
 	}
 	end := plausible(p)
-	if end < 0 {
-		return -1
-	}
-	// What follows is the end of data, another frame, or the zeros of a
-	// preallocated segment.
-	zeros := len(data)-end >= headerSize && allZero(data[end:end+headerSize])
-	if end != len(data) && plausible(end) < 0 && !zeros {
+	if end < 0 || (end < ext && plausible(end) < 0) {
 		return -1
 	}
 	return end
@@ -421,17 +430,6 @@ func zeroFill(f *os.File, n int64) error {
 	return err
 }
 
-// datasync makes the written records durable. fdatasync skips metadata that
-// is not needed to read them back (timestamps); a changed size still is.
-func datasync(f *os.File) error {
-	for {
-		err := syscall.Fdatasync(int(f.Fd()))
-		if err != syscall.EINTR {
-			return err
-		}
-	}
-}
-
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -514,11 +512,10 @@ func (j *Journal) seal() error {
 	if err := j.flush(); err != nil {
 		return err
 	}
-	if j.opts.Preallocate {
-		// A sealed segment ends at its last record.
-		if err := j.f.Truncate(j.size); err != nil {
-			return err
-		}
+	// A sealed segment ends at its last record: cut a zero tail left by
+	// preallocation, whatever the option says now.
+	if err := j.f.Truncate(j.size); err != nil {
+		return err
 	}
 	if err := j.f.Sync(); err != nil {
 		return err
