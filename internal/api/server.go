@@ -255,8 +255,8 @@ func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 404, "no such rule")
 		return
 	}
-	if user := r.URL.Query().Get("user"); user != "" && user != ri.User {
-		httpErr(w, 403, "not your rule")
+	if r.URL.Query().Get("user") != ri.User {
+		httpErr(w, 404, "no such rule")
 		return
 	}
 	if s.Eng.RemoveRule(ri.SymID, id) {
