@@ -323,4 +323,5 @@ func (s *shard) onWarmup(w warmup) {
 		return
 	}
 	iv.seed(w.candles)
+	s.e.log.Info("indicators warmed up", "symbol", w.symbol, "interval", w.interval, "candles", len(w.candles))
 }
