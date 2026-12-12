@@ -19,12 +19,12 @@ Status is filled in from real runs of the public evals and the tests in this rep
 
 | Level | Status |
 | --- | --- |
-| 1. Daily data (REST rules, `all`/`any`, backtest) | in progress |
+| 1. Daily data (REST rules, `all`/`any`, backtest) | done: public daily evals 13/13 |
 | 2. Stream (WebSocket prices, one alert per crossing) | done: public evals 9/9 on the live feed |
 | 3. Restart (`kill -9`, rules kept, no repeats, stream back within 30 s) | done: public restart evals 3/3 |
-| 4. Indicators on the stream | in progress |
+| 4. Indicators on the stream | done: sma, ema, rsi, macd, bbands, roc from tick-built candles; within 0.015% of the API on 5min BTC/USD and EUR/USD (golden fixtures in `app/market/testdata`) |
 | 5. Stream at scale | design supports it, not yet load-tested |
-| 6. Fundamentals | in progress |
+| 6. Fundamentals | backtest done (public F01-F03 3/3); live evaluation of daily rules comes with level 7 |
 | 7. Credit budget under load | not started |
 | 8. News and earnings | not started |
 | 9. UI | done: `GET /` builds rules as a readable sentence (templates, nested all/any, JSON mode), lists active rules with a 30-day backtest, shows fired alerts live |
@@ -36,6 +36,10 @@ A rule is `{name, symbols, condition}`; the condition is `all`, `any` or a compa
 A rule is a **stream** rule unless it uses a daily indicator (`1day` or longer) or a `field`; those are **daily** rules. Mixing intraday indicators with daily data in one rule is rejected with a `400` that says to create two rules. Every `400` is `{"error": "<json path>: <what to fix>"}`, for example `condition.all[1].left.indicator.interval: unsupported interval "13min" (supported: ...)`.
 
 Adding an operand is one new type implementing `Operand` plus one entry in `operandParsers` (`app/rule/operand.go`); adding an operator is one entry in `opNames` and a case in `Compare.eval`.
+
+## Indicators on the stream
+
+The engine builds UTC-aligned candles per (symbol, interval) from ticks; a candle closes when the first tick of a later interval arrives, so for `EVAL:` symbols time is driven only by tick timestamps. On every tick the engine first closes a finished candle and pushes its close into the indicator calculators, then evaluates the rules with `price` = this tick, so an indicator value changes exactly when its candle closes. Calculators are shared per indicator spec and refcounted. Formulas follow the Twelve Data API (TA-Lib): Wilder RSI seeded with an SMA, EMA seeded with an SMA, MACD with TA-Lib seeding, population standard deviation for Bollinger bands. Adding an indicator is one type plus one registry entry in `app/market/calc.go`.
 
 ## How rules are found for a tick
 
@@ -53,7 +57,12 @@ A tick for an `EVAL:` symbol that is older than the previous one is rejected wit
 
 ## Credits
 
-Every Twelve Data call costs 1 credit and the key allows 610 per minute for the whole engine. The stream uses the WebSocket, which does not spend REST credits. Daily data and backtests use REST; see the section below once level 1 and 7 land.
+Every Twelve Data call costs 1 credit and the key allows 610 per minute for the whole engine.
+
+- The stream uses the WebSocket, which spends no REST credits. Many rules on one symbol share one subscription.
+- Stream indicators are computed locally from tick-built candles. Warm-up costs one `/time_series` call per (symbol, interval), shared by every rule that needs it, and only for real symbols (`EVAL:` symbols have no warm-up and persist their candles instead).
+- A backtest costs one `/time_series` call per symbol plus one call per distinct indicator and one per distinct fundamentals endpoint; operands that repeat are fetched once. Responses are cached per UTC day (5 minutes for prices and indicators, 1 hour for fundamentals) and concurrent identical requests share one call, so a repeated backtest is free.
+- All REST calls pass through one limiter (`twelvedata.Limiter`, a token bucket at 400/min by default). A `429` is reported as a distinct error and the backtest answers `503` with `Retry-After` instead of retrying in a loop.
 
 ## Security notes
 
