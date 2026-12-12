@@ -9,6 +9,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -35,23 +36,30 @@ import (
 )
 
 func serveCmd() *cobra.Command {
-	var addr, dbPath, pprofAddr, feedURL string
+	var addr, dbPath, pprofAddr, feedURL, kind, journalDir string
+	var segment int64
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the alert engine API and market feed",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			config.LoadDotEnv(".env")
-			return serve(cmd.Context(), addr, dbPath, pprofAddr, feedURL)
+			if journalDir == "" {
+				journalDir = filepath.Join(filepath.Dir(dbPath), "journal")
+			}
+			return serve(cmd.Context(), addr, dbPath, pprofAddr, feedURL, store.Kind(kind), journalDir, segment)
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", ":8080", "HTTP listen address")
 	cmd.Flags().StringVar(&dbPath, "db", "events.db", "SQLite database path")
 	cmd.Flags().StringVar(&pprofAddr, "pprof", "localhost:6060", "pprof listen address (empty disables)")
 	cmd.Flags().StringVar(&feedURL, "feed", "", "WebSocket URL (default: Twelve Data using TD_API_KEY; \"off\" disables)")
+	cmd.Flags().StringVar(&kind, "store", "sqlite", "where alerts and engine state live: sqlite or journal (rules are always in SQLite; switching needs an empty start)")
+	cmd.Flags().StringVar(&journalDir, "journal", "", "journal directory (default: \"journal\" next to --db)")
+	cmd.Flags().Int64Var(&segment, "segment-size", 0, "journal segment size in bytes (default 64 MiB)")
 	return cmd
 }
 
-func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
+func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string, kind store.Kind, journalDir string, segment int64) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -64,7 +72,14 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 
 	budget := twelvedata.NewBudget(590, 40)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
-	st := store.NewSQLite(db)
+	st, err := store.Open(ctx, kind, db, store.JournalOptions{Dir: journalDir, SegmentSize: segment, OnFail: func(err error) {
+		// What reached the disk is unknown: stop, and recover from the journal on restart.
+		log.Error("journal write failed, exiting", "err", err)
+		os.Exit(1)
+	}})
+	if err != nil {
+		return err
+	}
 	defer func() { _ = st.Close() }()
 	eng := engine.New(st, log, runtime.NumCPU())
 	if os.Getenv("TD_API_KEY") != "" {
@@ -140,7 +155,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "addr", addr, "db", dbPath)
+	log.Info("listening", "addr", addr, "db", dbPath, "store", kind)
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {

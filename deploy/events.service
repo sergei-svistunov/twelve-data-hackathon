@@ -9,7 +9,8 @@ Group=events
 StateDirectory=events
 WorkingDirectory=/var/lib/events
 EnvironmentFile=/etc/events/env
-ExecStart=/usr/local/bin/events serve --addr 127.0.0.1:8080 --db /var/lib/events/events.db --pprof localhost:6060
+# --store journal keeps alerts and engine state in /var/lib/events/journal; switching stores needs an empty start.
+ExecStart=/usr/local/bin/events serve --addr 127.0.0.1:8080 --db /var/lib/events/events.db --store sqlite --journal /var/lib/events/journal --pprof localhost:6060
 # Level 3 demo: kill -9, then the engine must be back and streaming within 30 s.
 Restart=always
 RestartSec=1

@@ -8,6 +8,7 @@ new.txt
 *.db
 *.db-wal
 *.db-shm
+/journal/
 /events
 .claude/worktrees/
 events-*

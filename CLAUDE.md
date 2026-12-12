@@ -35,6 +35,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - `app/daily` — live daily rules: one owner goroutine, one `/time_series` per symbol per refresh (price indicators computed locally), polled after 00:00 UTC; progress in `daily_state`.
 - `app/news` — news rules: one owner goroutine polls `/press_releases` per symbol (shared by all rules, at most 400 polls/min, background priority); seen item ids per (rule, symbol) in `news_state`, committed with the alerts.
 - `app/datasource/twelvedata` — the one REST client: cache, batching of `/time_series` and indicators (≤120 symbols per credit, `batch.go`), process-wide credit `Budget` that follows the `Api-Credits-*` headers. Fake APIs in tests answer batches via `tdtest.Batch(handler)`.
+- `app/store` — `Store` (one atomic `Batch`: alerts + the state committed with them). `--store sqlite` (default) or `--store journal` (`app/platform/journal`: append-only segments, crc32c framing, fsync before ack, torn tail truncated, full replay at startup into memory; `--journal` dir, `--segment-size`). Rules stay in SQLite with both; switching is one-way and refused while the other store holds data.
 - `app/alert` — alert model, repository, `GET /users/{id}/alerts`.
 - `app/eval` — `POST /eval/ticks` (public, no auth: organizers dropped the token requirement; all-or-nothing, per-symbol ordering persisted in `symbol_state`).
 - `app/feed` — Twelve Data WebSocket worker with ref-counted dynamic subscriptions; uses the zero-alloc `internal/feed.ParsePrice`.

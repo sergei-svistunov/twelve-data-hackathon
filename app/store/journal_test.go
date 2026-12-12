@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"events/app/alert"
 	"events/app/market"
+	"events/app/platform/sqlite"
 	"events/app/rule"
 )
 
@@ -167,4 +169,51 @@ func BenchmarkJournalCommit(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestJournalConformance(t *testing.T) {
+	testConformance(t, func(t *testing.T, dir string) Store {
+		s := openJ(t, dir, 256)
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	})
+}
+
+func TestSwitchingStoresIsOneWay(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(dir, "e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	opts := JournalOptions{Dir: filepath.Join(dir, "journal")}
+
+	sq, err := Open(ctx, KindSQLite, db, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sq.Commit(ctx, &Batch{Alerts: []alert.Alert{mkAlert("a", "u", 1)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, KindJournal, db, opts); err == nil {
+		t.Fatal("journal over a database with alerts must be refused")
+	}
+	if _, err := db.W.ExecContext(ctx, `DELETE FROM alerts`); err != nil {
+		t.Fatal(err)
+	}
+	j, err := Open(ctx, KindJournal, db, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Commit(ctx, &Batch{Alerts: []alert.Alert{mkAlert("b", "u", 1)}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Close()
+	if _, err := Open(ctx, KindSQLite, db, opts); err == nil {
+		t.Fatal("sqlite next to a journal with records must be refused")
+	}
+	if _, err := Open(ctx, "mysql", db, opts); err == nil {
+		t.Fatal("unknown kind")
+	}
 }
