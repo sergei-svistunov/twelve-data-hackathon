@@ -33,6 +33,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - `app/rule` — rule model (operands, condition tree, validation errors with JSON paths), edge-triggered evaluator (`Rule.Step` + `State`), repository, service, controller. Add an operand: new type + entry in `operandParsers`.
 - `app/engine` — stream engine: shards own their symbols' rule slots; alerts + dirty rule state commit in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`).
 - `app/daily` — live daily rules: one owner goroutine, one `/time_series` per symbol per refresh (price indicators computed locally), polled after 00:00 UTC; progress in `daily_state`.
+- `app/news` — news rules: one owner goroutine polls `/press_releases` per symbol (shared by all rules, at most 200 polls/min, background priority); seen item ids per (rule, symbol) in `news_state`, committed with the alerts.
 - `app/alert` — alert model, repository, `GET /users/{id}/alerts`.
 - `app/eval` — `POST /eval/ticks` (Bearer token, all-or-nothing, per-symbol ordering persisted in `symbol_state`).
 - `app/feed` — Twelve Data WebSocket worker with ref-counted dynamic subscriptions; uses the zero-alloc `internal/feed.ParsePrice`.

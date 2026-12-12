@@ -17,11 +17,16 @@ const (
 	Stream Mode = iota + 1
 	// Daily rules run once per closed daily candle on REST data.
 	Daily
+	// News rules run once per fresh news item of a symbol.
+	News
 )
 
 func (m Mode) String() string {
-	if m == Daily {
+	switch m {
+	case Daily:
 		return "daily"
+	case News:
+		return "news"
 	}
 	return "stream"
 }
@@ -39,6 +44,8 @@ type Rule struct {
 
 	Indicators []*Indicator
 	Fields     []Field
+	// DailyData is set on a news rule that also compares the price, indicators or fields of the latest daily candle.
+	DailyData bool
 }
 
 // Slots is the number of crossing comparisons, i.e. the length of State.Prev.
@@ -117,9 +124,12 @@ func compact(raw json.RawMessage) json.RawMessage {
 // classify decides the Mode and collects the data the rule needs.
 func (r *Rule) classify() error {
 	seen := map[string]bool{}
-	var daily, intraday bool
-	var firstIntraday, firstDaily string
+	var daily, intraday, news, price bool
+	var firstIntraday, firstDaily, crossing string
 	walk(r.Cond, func(c *Compare) {
+		if c.Op.crossing() {
+			crossing = c.Op.String()
+		}
 		for _, o := range []Operand{c.Left, c.Right} {
 			switch v := o.(type) {
 			case *Indicator:
@@ -138,10 +148,22 @@ func (r *Rule) classify() error {
 				daily = true
 				firstDaily = "field " + v.Path
 				r.Fields = append(r.Fields, v)
+			case Price:
+				price = true
+			case *NewsMatch:
+				news = true
 			}
 		}
 	})
 	switch {
+	case news && intraday:
+		return fmt.Errorf("condition: a news rule is evaluated on the latest daily candle, so indicator %s cannot be used; use interval \"1day\" or create a separate stream rule", firstIntraday)
+	case news && crossing != "":
+		return fmt.Errorf("condition: %s cannot be used in a news rule (it is evaluated once per news item, not on a series); use gt, gte, lt or lte", crossing)
+	case news:
+		r.Mode = News
+		r.DailyData = daily || price
+		return nil
 	case daily && intraday:
 		return fmt.Errorf("condition: cannot mix intraday indicator %s with daily data %s in one rule; create two rules", firstIntraday, firstDaily)
 	case daily:

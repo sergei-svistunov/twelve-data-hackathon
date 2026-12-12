@@ -36,6 +36,7 @@ const newPrice = () => ({ kind: 'price' });
 const newValue = (v = '') => ({ kind: 'value', v: String(v) });
 const newInd = (name = 'rsi', interval = '5min', period = '') => ({ kind: 'indicator', name, interval, period: String(period || DEFAULT_PERIOD[name] || ''), output: '' });
 const newField = (path = '') => ({ kind: 'field', path });
+const newNews = (contains = '') => ({ kind: 'news', contains });
 const cmp = (left, op, right) => ({ type: 'cmp', left, op, right });
 const group = (mode, children) => ({ type: 'group', mode, children });
 
@@ -59,6 +60,8 @@ const TEMPLATES = [
   ['Below the lower Bollinger band', () => group('all', [cmp(newPrice(), 'crosses_below', Object.assign(newInd('bbands', '1h'), { output: 'lower_band' }))])],
   ['Golden cross on daily', () => group('all', [cmp(newInd('sma', '1day', 50), 'crosses_above', newInd('sma', '1day', 200))])],
   ['Dip with weak momentum', () => group('all', [cmp(newPrice(), 'crosses_below', newValue()), cmp(newInd('rsi', '5min'), 'lt', newValue(40))])],
+  ['Fresh news', () => group('all', [cmp(newNews(), 'gt', newValue(0))])],
+  ['Earnings beat', () => group('all', [cmp(newField('earnings.earnings.0.surprise_prc'), 'gt', newValue(5))])],
 ];
 
 function operandJSON(o, lenient) {
@@ -80,6 +83,8 @@ function operandJSON(o, lenient) {
     case 'field':
       if (!o.path.trim() && !lenient) throw new Error('Enter a field path such as earnings.earnings.0.surprise_prc.');
       return { field: o.path.trim() };
+    case 'news':
+      return { news: o.contains.trim() ? { contains: o.contains.trim() } : {} };
   }
   throw new Error('Unknown operand');
 }
@@ -103,7 +108,8 @@ function operandFromJSON(o) {
     return { kind: 'indicator', name: i.name, interval: i.interval, period: i.time_period == null ? '' : String(i.time_period), output: i.output || '' };
   }
   if ('field' in o) return newField(o.field);
-  throw new Error('Unknown operand: expected one of value, price, indicator, field.');
+  if ('news' in o) return newNews((o.news && o.news.contains) || '');
+  throw new Error('Unknown operand: expected one of value, price, indicator, field, news.');
 }
 
 function nodeFromJSON(c) {
@@ -121,16 +127,18 @@ function rootFromJSON(c) {
 }
 
 function isDailyCond(c) {
-  let daily = false, intraday = false;
+  let daily = false, intraday = false, news = false, crossing = false;
   (function walk(n) {
     if (n.all || n.any) return (n.all || n.any).forEach(walk);
+    if (/^crosses/.test(n.op)) crossing = true;
     for (const o of [n.left, n.right]) {
       if (!o) continue;
+      if (o.news) news = true;
       if (o.field != null) daily = true;
       if (o.indicator) (DAILY_INTERVALS.has(o.indicator.interval) ? (daily = true) : (intraday = true));
     }
   })(c);
-  return { daily, intraday };
+  return { daily, intraday, news, crossing };
 }
 
 function operandNodes(o) {
@@ -142,6 +150,7 @@ function operandNodes(o) {
     return h('span', { class: 'tok' }, `${label} on ${i.interval}`);
   }
   if (o.field != null) return h('span', { class: 'tok' }, o.field || 'a field');
+  if (o.news) return h('span', { class: 'tok' }, o.news.contains ? `fresh news mentioning "${o.news.contains}"` : 'fresh news');
   return h('span', { class: 'tok empty' }, '?');
 }
 
@@ -152,6 +161,9 @@ function condNodes(c, nested) {
     const out = [];
     parts.forEach((p, i) => { if (i) out.push(` ${key === 'all' ? 'and' : 'or'} `); out.push(...p); });
     return nested && parts.length > 1 ? ['(', ...out, ')'] : out;
+  }
+  if (c.left && c.left.news && ((c.op === 'gt' && c.right && c.right.value === 0) || (c.op === 'gte' && c.right && c.right.value === 1))) {
+    return ['there is ', operandNodes(c.left)];
   }
   const dir = /above|gt/.test(c.op) ? 'dir-up' : 'dir-down';
   return [operandNodes(c.left), ' ', h('span', { class: `tok op ${dir}` }, OP_TEXT[c.op] || c.op), ' ', operandNodes(c.right)];
@@ -170,6 +182,9 @@ function conditionText(cond) {
 
 function modeHint(cond) {
   const m = isDailyCond(cond);
+  if (m.news && m.intraday) return { text: 'News rules use daily data only: pick interval 1day or create a separate stream rule.', bad: true };
+  if (m.news && m.crossing) return { text: 'News rules are checked once per news item: use above/below instead of crosses.', bad: true };
+  if (m.news) return { text: 'Checked once for every news item published after the rule is created (polled every few minutes).' };
   if (m.daily && m.intraday) return { text: 'This mixes intraday and daily data. Split it into two rules.', bad: true };
   if (m.daily) return { text: 'Checked once per daily close.' };
   return { text: 'Checked on every tick.' };
@@ -206,7 +221,7 @@ function addSymbols(text) {
 
 function operandEditor(o) {
   const kind = h('select', { class: 'form-select form-select-sm kind', 'aria-label': 'Operand type', value: o.kind, onchange: e => { setKind(o, e.target.value); renderBuilder(); } },
-    opt('price', 'Price'), opt('value', 'Number'), opt('indicator', 'Indicator'), opt('field', 'Fundamental field'));
+    opt('price', 'Price'), opt('value', 'Number'), opt('indicator', 'Indicator'), opt('field', 'Fundamental field'), opt('news', 'News'));
   const wrap = h('div', { class: 'operand' }, kind);
   if (o.kind === 'value') {
     wrap.append(h('input', { class: 'form-control form-control-sm', type: 'number', step: 'any', placeholder: 'e.g. 1.085', 'aria-label': 'Number', value: o.v, oninput: e => { o.v = e.target.value; updatePreview(); } }));
@@ -219,12 +234,14 @@ function operandEditor(o) {
     if (OUTPUTS[o.name] && !o.output) o.output = OUTPUTS[o.name][0];
   } else if (o.kind === 'field') {
     wrap.append(h('input', { class: 'form-control form-control-sm font-monospace', placeholder: 'earnings.earnings.0.surprise_prc', 'aria-label': 'Field path', value: o.path, oninput: e => { o.path = e.target.value; updatePreview(); } }));
+  } else if (o.kind === 'news') {
+    wrap.append(h('input', { class: 'form-control form-control-sm', placeholder: 'title contains (optional), e.g. dividend', 'aria-label': 'News title contains', value: o.contains, oninput: e => { o.contains = e.target.value; updatePreview(); } }));
   }
   return wrap;
 }
 
 function setKind(o, kind) {
-  const fresh = { price: newPrice, value: newValue, indicator: () => newInd(), field: newField }[kind]();
+  const fresh = { price: newPrice, value: newValue, indicator: () => newInd(), field: newField, news: () => newNews() }[kind]();
   for (const k of Object.keys(o)) delete o[k];
   Object.assign(o, fresh);
 }
@@ -332,11 +349,11 @@ function ruleCard(r) {
       h('div', { class: 'd-flex align-items-start gap-2' },
         h('div', { class: 'me-auto' },
           r.name ? h('div', { class: 'fw-semibold' }, r.name) : null,
-          h('div', { class: 'meta' }, `${m.daily ? 'Daily close' : 'Every tick'}, created ${fmtTime(r.created_at)}`)),
+          h('div', { class: 'meta' }, `${m.news ? 'Each fresh news item' : m.daily ? 'Daily close' : 'Every tick'}, created ${fmtTime(r.created_at)}`)),
         h('span', { class: `badge ${fired ? 'text-bg-warning' : 'text-bg-light border'}` }, fired ? `Fired ${fired}×` : 'Not fired yet')),
       h('div', { class: 'rule-sentence my-2' }, ...sentenceNodes(cond, r.symbols)),
       h('div', { class: 'd-flex gap-2' },
-        h('button', { type: 'button', class: 'btn btn-sm btn-outline-primary', disabled: m.intraday, title: m.intraday ? 'Backtests use daily candles; this rule needs intraday data.' : 'Replay this rule over the last 30 trading days', onclick: () => backtest(r, out) }, 'Backtest 30 days'),
+        h('button', { type: 'button', class: 'btn btn-sm btn-outline-primary', disabled: m.intraday || m.news, title: m.news ? 'News rules fire only on news published after they are created.' : m.intraday ? 'Backtests use daily candles; this rule needs intraday data.' : 'Replay this rule over the last 30 trading days', onclick: () => backtest(r, out) }, 'Backtest 30 days'),
         deleteButton(r)),
       out));
   return card;
