@@ -4,7 +4,6 @@ package eval
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -114,27 +113,16 @@ func (s *Service) Apply(ctx context.Context, in []tickIn) (int, error) {
 const alertLayout = "2006-01-02T15:04:05.000Z"
 
 type Controller struct {
-	svc   *Service
-	token string
+	svc *Service
 }
 
-func NewController(svc *Service, token string) *Controller {
-	return &Controller{svc: svc, token: token}
+func NewController(svc *Service) *Controller {
+	return &Controller{svc: svc}
 }
 
 func (c *Controller) Register(g *gin.RouterGroup) { g.POST("/eval/ticks", c.ticks) }
 
-func (c *Controller) authorized(ctx *gin.Context) bool {
-	h := ctx.GetHeader("Authorization")
-	tok, ok := strings.CutPrefix(h, "Bearer ")
-	return ok && c.token != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(c.token)) == 1
-}
-
 func (c *Controller) ticks(ctx *gin.Context) {
-	if !c.authorized(ctx) {
-		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid bearer token: send Authorization: Bearer <token>"})
-		return
-	}
 	var body struct {
 		Ticks []tickIn `json:"ticks"`
 	}

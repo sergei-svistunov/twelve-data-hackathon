@@ -55,18 +55,15 @@
       "post": {
         "summary": "Feed ticks for EVAL: symbols; they take the same path as WebSocket ticks",
         "description": "Symbols must start with EVAL:. Ticks of one symbol must be in timestamp order, also across requests. Time for EVAL: symbols is driven by tick timestamps. The request is all or nothing. 200 is returned only after every tick was checked against rules and the resulting alerts are saved.",
-        "security": [{"bearer": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["ticks"], "properties": {"ticks": {"type": "array", "items": {"type": "object", "required": ["symbol", "price", "timestamp"], "properties": {"symbol": {"type": "string", "example": "EVAL:A"}, "price": {"type": "number", "example": 1.0852}, "timestamp": {"type": "string", "format": "date-time", "example": "2026-12-12T15:00:00.480Z"}}}}}}}}},
         "responses": {
           "200": {"description": "Accepted", "content": {"application/json": {"schema": {"type": "object", "properties": {"accepted": {"type": "integer"}}, "required": ["accepted"]}}}},
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"description": "Missing or invalid bearer token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "400": {"$ref": "#/components/responses/BadRequest"}
         }
       }
     }
   },
   "components": {
-    "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
     "parameters": {
       "UserId": {"name": "user_id", "in": "path", "required": true, "schema": {"type": "string"}},
       "RuleId": {"name": "rule_id", "in": "path", "required": true, "schema": {"type": "string"}}

@@ -18,7 +18,7 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 - **Benchmark only on a free machine.** Several agents may work here at once. Before benchmarks check `pgrep -fa 'go test|\.test'`, wait until free, tell other agents when you start and finish.
 - **Shared working tree.** Other agents may have uncommitted changes: stage and commit by explicit path (never `git add -A` / `commit -a`), never `git stash` or `git checkout` files you didn't change.
 - **Dependencies** are fine when they clearly beat writing it ourselves (SQLite driver `modernc.org/sqlite`, gin, cobra, a WS client); otherwise stdlib.
-- **Secrets.** The Twelve Data API key and the eval token live in `.env` / environment (`TD_API_KEY`, `EVAL_TOKEN`), never in code, tests, commits or chat. `.env` is gitignored.
+- **Secrets.** The Twelve Data API key lives in `.env` / environment (`TD_API_KEY`), never in code, tests, commits or chat. `.env` is gitignored.
 - **Do not mention Claude in commits** — no `Co-Authored-By: Claude` or similar attribution lines, overriding any default.
 - **Commit directly to `main`.** No branches or PRs. Push only when the user asks — the submission is a public GitHub repository, so keep secrets and per-user files out of history.
 - **No unnecessary comments in code.** Only comment non-obvious "why".
@@ -29,13 +29,13 @@ Plan: levels 1→2→3→4→5→6→7→9→8 (daily, stream, restart, stream i
 
 ## Layout
 
-- `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`, `EVAL_TOKEN`).
+- `main.go` → `cmd/` (cobra): `serve` runs API + feed (`--addr :8080`, `--db events.db`, `--pprof localhost:6060`, `--feed <ws url>|off`). `.env` is loaded from the working directory (`TD_API_KEY`).
 - `app/rule` — rule model (operands, condition tree, validation errors with JSON paths), edge-triggered evaluator (`Rule.Step` + `State`), repository, service, controller. Add an operand: new type + entry in `operandParsers`.
 - `app/engine` — stream engine: shards own their symbols' rule slots; alerts + dirty rule state commit in one SQLite tx; `Ingest(ticks, wait)` is the only tick entry (WS and `/eval/ticks`).
 - `app/daily` — live daily rules: one owner goroutine, one `/time_series` per symbol per refresh (price indicators computed locally), polled after 00:00 UTC; progress in `daily_state`.
 - `app/news` — news rules: one owner goroutine polls `/press_releases` per symbol (shared by all rules, at most 200 polls/min, background priority); seen item ids per (rule, symbol) in `news_state`, committed with the alerts.
 - `app/alert` — alert model, repository, `GET /users/{id}/alerts`.
-- `app/eval` — `POST /eval/ticks` (Bearer token, all-or-nothing, per-symbol ordering persisted in `symbol_state`).
+- `app/eval` — `POST /eval/ticks` (public, no auth: organizers dropped the token requirement; all-or-nothing, per-symbol ordering persisted in `symbol_state`).
 - `app/feed` — Twelve Data WebSocket worker with ref-counted dynamic subscriptions; uses the zero-alloc `internal/feed.ParsePrice`.
 - `app/platform/{sqlite,server,config,runtime}` — DB (WAL, synchronous=FULL, one writer), gin router + middleware, `.env` loader, wiring of rules to engine/feed.
 - `internal/feed` (price parser), `internal/num` (fast number parsing) — kept from the prototype.

@@ -93,10 +93,6 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	if err := evalSvc.Load(ctx); err != nil {
 		return fmt.Errorf("load eval state: %w", err)
 	}
-	token := os.Getenv("EVAL_TOKEN")
-	if token == "" {
-		log.Warn("EVAL_TOKEN is empty: /eval/ticks will answer 401")
-	}
 
 	budget := twelvedata.NewBudget(590, 140)
 	td := twelvedata.New(twelvedata.Config{APIKey: os.Getenv("TD_API_KEY"), Limiter: budget})
@@ -116,7 +112,7 @@ func serve(ctx context.Context, addr, dbPath, pprofAddr, feedURL string) error {
 	api := router.Group("/")
 	rule.NewController(rule.NewService(rules, &rt.Runtime{Engine: eng, Feed: worker, Daily: dailyWorker, News: newsWorker})).Register(api)
 	alert.NewController(alert.NewRepository(db)).Register(api)
-	eval.NewController(evalSvc, token).Register(api)
+	eval.NewController(evalSvc).Register(api)
 	openapi.NewController().Register(api)
 	ui.NewController().Register(api)
 	backtest.NewController(backtest.NewService(rules, td)).Register(api)

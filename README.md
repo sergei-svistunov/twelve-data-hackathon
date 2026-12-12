@@ -5,7 +5,7 @@ A Go service for the Twelve Data backend hackathon: users describe market events
 ## Run
 
 ```bash
-cp .env.example .env        # set TD_API_KEY and EVAL_TOKEN
+cp .env.example .env        # set TD_API_KEY
 go build -o events . && ./events serve --db events.db --addr :8080
 ```
 
@@ -84,7 +84,7 @@ A news rule uses the `news` operand, which is `1` when the item being evaluated 
 
 ## Security notes
 
-`user_id` in the URL is not authenticated: the task defines the API this way and its checks create arbitrary users without credentials. The path only namespaces data (every query filters by it). `POST /eval/ticks` requires `Authorization: Bearer $EVAL_TOKEN`. The API key is read from the environment, is never logged (it is redacted from connection errors) and `.env` is gitignored.
+`user_id` in the URL is not authenticated: the task defines the API this way and its checks create arbitrary users without credentials. The path only namespaces data (every query filters by it). `POST /eval/ticks` is public too: the organizers dropped the bearer-token requirement, and it only accepts `EVAL:` symbols, so it cannot inject ticks for real market symbols. The API key is read from the environment, is never logged (it is redacted from connection errors) and `.env` is gitignored.
 
 ## Layout
 
